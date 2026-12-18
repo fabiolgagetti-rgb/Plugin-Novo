@@ -91,13 +91,18 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
             }
         });
 
-        JScrollPane sp = new JScrollPane(ctTable);
-        sp.setPreferredSize(new java.awt.Dimension(900, 170));
+        ctTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        JScrollPane sp = new JScrollPane(ctTable,
+                JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        // Mantém a tabela alinhada à esquerda e com a largura do conteúdo.
+        JPanel tableHolder = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
+        tableHolder.setBackground(UiKit.BG);
+        tableHolder.add(sp);
 
         JPanel wrap = new JPanel(new BorderLayout(0, 6));
         wrap.setBackground(UiKit.BG);
         wrap.add(ctSliceLabel, BorderLayout.NORTH);
-        wrap.add(sp, BorderLayout.CENTER);
+        wrap.add(tableHolder, BorderLayout.CENTER);
         section.add(wrap, BorderLayout.CENTER);
         return section;
     }
@@ -157,13 +162,16 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
             return;
         }
 
-        ctSliceLabel.setText("Fatia analisada: " + r.ctSlice);
+        ctSliceLabel.setText("Fatia analisada: " + r.ctSlice
+                + (r.airOutSlice > 0 ? "   |   Ar externo: fatia " + r.airOutSlice : ""));
         ctModel.setRowCount(0);
         addCtRow(AcrTolerances.WATER,   r.water);
         addCtRow(AcrTolerances.POLY,    r.poly);
         addCtRow(AcrTolerances.ACRYLIC, r.acrylic);
         addCtRow(AcrTolerances.BONE,    r.bone);
-        addCtRow(AcrTolerances.AIR,     airMeasure(r));
+        addCtRow(AcrTolerances.AIR,     r.airIn);          // ar DENTRO do phantom (Módulo 1)
+        addCtRow(AcrTolerances.AIR,     "Ar (externo)", r.airOut); // ar FORA do phantom
+        resizeColumns();
 
         uSliceLabel.setText("Fatia analisada: " + r.uniformitySlice);
         uLines[0].setText(uniformityText(r.uCenter));
@@ -190,11 +198,16 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
     }
 
     private void addCtRow(AcrTolerances.CtRef ref, AcrQcAnalyser.Measure m) {
+        addCtRow(ref, "Ar (interno)", m);
+    }
+
+    private void addCtRow(AcrTolerances.CtRef ref, String materialLabel, AcrQcAnalyser.Measure m) {
         double measured = (m != null && m.valid) ? m.mean : Double.NaN;
         double sd = (m != null && m.valid) ? m.sd : Double.NaN;
+        String name = (ref == AcrTolerances.AIR) ? materialLabel : ref.material;
         AcrTolerances.Status st = AcrTolerances.evalCtNumber(ref, measured);
         ctModel.addRow(new Object[]{
-                ref.material,
+                name,
                 String.format(Locale.US, "%.0f HU", ref.nominal),
                 String.format(Locale.US, "%.0f a %.0f HU", ref.min, ref.max),
                 Double.isNaN(measured) ? "N/A" : String.format(Locale.US, "%.2f HU", measured),
@@ -203,10 +216,29 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         });
     }
 
-    /** O ar interno é o representante do material "ar" do Módulo 1. */
-    private static AcrQcAnalyser.Measure airMeasure(AcrQcAnalyser.AcrQcResult r) {
-        if (r.airIn != null && r.airIn.valid) return r.airIn;
-        return r.airOut;
+    /** Ajusta cada coluna à largura do seu conteúdo (tabela compacta). */
+    private void resizeColumns() {
+        for (int col = 0; col < ctTable.getColumnCount(); col++) {
+            int w = 40;
+            javax.swing.table.TableColumn tc = ctTable.getColumnModel().getColumn(col);
+            java.awt.Component hc = ctTable.getTableHeader().getDefaultRenderer()
+                    .getTableCellRendererComponent(ctTable, tc.getHeaderValue(), false, false, -1, col);
+            w = Math.max(w, hc.getPreferredSize().width);
+            for (int row = 0; row < ctTable.getRowCount(); row++) {
+                java.awt.Component c = ctTable.prepareRenderer(ctTable.getCellRenderer(row, col), row, col);
+                w = Math.max(w, c.getPreferredSize().width);
+            }
+            tc.setPreferredWidth(w + 16);
+        }
+        // Dimensiona a área visível da tabela à soma das colunas + linhas.
+        int totalW = 0;
+        for (int col = 0; col < ctTable.getColumnCount(); col++) {
+            totalW += ctTable.getColumnModel().getColumn(col).getPreferredWidth();
+        }
+        int rows = Math.max(ctTable.getRowCount(), 1);
+        int h = ctTable.getRowHeight() * rows;
+        ctTable.setPreferredScrollableViewportSize(new java.awt.Dimension(totalW, h));
+        ctTable.revalidate();
     }
 
     private static String uniformityText(AcrQcAnalyser.Measure m) {

@@ -7,8 +7,6 @@ import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.awt.Toolkit;
-import java.awt.datatransfer.StringSelection;
 import java.io.File;
 import java.util.Locale;
 
@@ -20,7 +18,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 
 import ij.ImagePlus;
@@ -35,11 +32,11 @@ public class AcrQcPanel {
 
     private static JLabel lblPatient, lblProtocol, lblKernel, lblThickness, lblKvp, lblMa,
             lblRotTime, lblPitch;
-    private static JLabel statusLabel, roiCountLabel, geometryLabel;
-    private static JLabel resThickness, resDistance, resNoise, resCnr, resDPrime, resAuc;
+    private static JLabel statusLabel, geometryLabel;
+    private static JLabel resCtWater, resCtAirOut, resUniformity, resThickness,
+            resDistance, resNoise, resCnr, resDPrime, resAuc;
     private static javax.swing.JTextArea excelArea;
-    private static JButton analyzeBtn, refreshBtn, copyBtn, showRoisBtn;
-    private static String lastExcelLine = "";
+    private static JButton analyzeBtn, refreshBtn;
 
     public static JPanel create() {
         JPanel root = new JPanel(new BorderLayout(8, 8));
@@ -61,8 +58,6 @@ public class AcrQcPanel {
 
         refreshBtn.addActionListener(e -> refreshDicomInfo());
         analyzeBtn.addActionListener(e -> runAnalysis());
-        copyBtn.addActionListener(e -> copyExcelLine());
-        showRoisBtn.addActionListener(e -> showRoiManager());
 
         resetResults();
         refreshDicomInfo();
@@ -106,21 +101,13 @@ public class AcrQcPanel {
         refreshBtn = new JButton("Atualizar informações");
         analyzeBtn = new JButton("Analisar");
         analyzeBtn.setFont(analyzeBtn.getFont().deriveFont(java.awt.Font.BOLD));
-        copyBtn = new JButton("Copiar linha Excel");
-        showRoisBtn = new JButton("Mostrar ROI Manager");
         actions.add(refreshBtn);
         actions.add(analyzeBtn);
-        actions.add(copyBtn);
-        actions.add(showRoisBtn);
 
         statusLabel = UiKit.muted("Selecione uma série ACR e clique em Analisar.");
-        roiCountLabel = new JLabel("ROIs: -", SwingConstants.RIGHT);
-        roiCountLabel.setFont(UiKit.LABEL);
-        roiCountLabel.setForeground(UiKit.MUTED);
         JPanel statusRow = new JPanel(new BorderLayout());
         statusRow.setBackground(UiKit.BG);
         statusRow.add(statusLabel, BorderLayout.CENTER);
-        statusRow.add(roiCountLabel, BorderLayout.EAST);
 
         wrapper.add(header, BorderLayout.NORTH);
         wrapper.add(actions, BorderLayout.CENTER);
@@ -146,6 +133,9 @@ public class AcrQcPanel {
         JPanel section = UiKit.section("Resultados gerais (conformidade ANVISA IN nº 93/2021)");
         geometryLabel = UiKit.muted("Fatias analisadas: -");
 
+        resCtWater = resultLine();
+        resCtAirOut = resultLine();
+        resUniformity = resultLine();
         resThickness = resultLine();
         resDistance = resultLine();
         resNoise = resultLine();
@@ -156,7 +146,8 @@ public class AcrQcPanel {
         JPanel lines = new JPanel();
         lines.setLayout(new BoxLayout(lines, BoxLayout.Y_AXIS));
         lines.setBackground(UiKit.BG);
-        for (JLabel l : new JLabel[]{resThickness, resDistance, resNoise, resCnr, resDPrime, resAuc}) {
+        for (JLabel l : new JLabel[]{resCtWater, resCtAirOut, resUniformity, resThickness,
+                resDistance, resNoise, resCnr, resDPrime, resAuc}) {
             l.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
             lines.add(l);
             lines.add(Box.createVerticalStrut(3));
@@ -280,11 +271,8 @@ public class AcrQcPanel {
                     AcrQcAnalyser.ImageQualityResult iq = (AcrQcAnalyser.ImageQualityResult) out[1];
 
                     updateResults(qc, iq);
-                    lastExcelLine = qc != null && qc.found ? qc.excelLine : "";
-                    copyBtn.setEnabled(!lastExcelLine.isEmpty());
 
                     if (qc == null || !qc.found) {
-                        roiCountLabel.setText("ROIs não publicadas");
                         status("Falha na análise de CQ: "
                                 + (qc == null ? "resultado ausente" : qc.message), UiKit.ERR);
                         return;
@@ -296,12 +284,10 @@ public class AcrQcPanel {
                         // Publica no hub -> abas de detalhe se atualizam.
                         AcrResults.publish(series, image, qc, iq);
                         publishImageQuality(iq);
-                        int roiCount = publishRois(image, qc, iq);
-                        roiCountLabel.setText("ROIs publicadas: " + roiCount);
-                        status("Análise concluída. Resultados distribuídos pelas abas.", UiKit.OK);
+                        publishRois(image, qc, iq);
+                        status("Análise concluída.", UiKit.OK);
                     } else {
                         AcrResults.publish(series, image, qc, iq);
-                        roiCountLabel.setText("ROIs não publicadas");
                         status("Análise concluída, mas a série ativa mudou; ROIs/curvas não publicadas.",
                                 UiKit.WARN);
                     }
@@ -361,49 +347,71 @@ public class AcrQcPanel {
                 r.phantomStart, r.phantomEnd, r.ctSlice, r.uniformitySlice,
                 r.lowContrastSlice, r.pinSlice));
 
+        // Número de CT - água (desvio ≤ 5 HU, IN 93).
+        double water = (r.water != null && r.water.valid) ? r.water.mean : Double.NaN;
+        AcrTolerances.Status stWater = AcrTolerances.evalCtDeviation(
+                water, AcrTolerances.WATER.nominal, AcrTolerances.CT_WATER_MAX_DEV_HU);
+        setLine(resCtWater, "Número de CT - água", UiKit.fmt(water, 2, "HU"),
+                "desvio ≤ 5 HU", stWater);
+
+        // Número de CT - ar externo (desvio ≤ 10 HU, IN 93).
+        double airOut = (r.airOut != null && r.airOut.valid) ? r.airOut.mean : Double.NaN;
+        AcrTolerances.Status stAir = AcrTolerances.evalCtDeviation(
+                airOut, AcrTolerances.AIR.nominal, AcrTolerances.CT_AIR_OUT_MAX_DEV_HU);
+        setLine(resCtAirOut, "Número de CT - ar externo", UiKit.fmt(airOut, 2, "HU"),
+                "desvio ≤ 10 HU", stAir);
+
+        // Uniformidade (diferença centro-periferia ≤ 5 HU, IN 93).
+        AcrTolerances.Status stUni = AcrTolerances.evalUniformity(r.maxUniformityDiff);
+        setLine(resUniformity, "Uniformidade (dif. centro-periferia)",
+                UiKit.fmt(r.maxUniformityDiff, 2, "HU"), "≤ 5 HU", stUni);
+
         // Espessura de corte: tolerância IN 93 vs. nominal (DICOM).
         double thk = mean(r.sliceThicknessTop, r.sliceThicknessBottom);
         AcrTolerances.Status stThk = AcrTolerances.evalSliceThickness(thk, r.sliceThicknessDicom);
-        setLine(resThickness, "Espessura de corte",
-                UiKit.fmt(thk, 2, "mm"),
+        setLine(resThickness, "Espessura de corte", UiKit.fmt(thk, 2, "mm"),
                 "nominal " + UiKit.fmt(r.sliceThicknessDicom, 2, "mm")
                         + ", tol. " + AcrTolerances.sliceThicknessToleranceText(r.sliceThicknessDicom),
                 stThk);
 
-        // Distância dos pinos: sem limite normativo específico na IN 93.
+        // Distância dos pinos, ruído, CNR, d' e AUC: sem limite normativo na IN 93.
         setLine(resDistance, "Distância dos pinos",
-                UiKit.fmt(r.pinDistance, 2, "mm"), "referência ~50 mm",
-                AcrTolerances.Status.SEM_LIMITE);
-
-        // Ruído central: sem limite único (depende do protocolo).
+                UiKit.fmt(r.pinDistance, 2, "mm"), null, AcrTolerances.Status.SEM_LIMITE);
         setLine(resNoise, "Ruído central (SD)",
-                UiKit.fmt(r.noise, 2, "HU"), "depende do protocolo",
-                AcrTolerances.Status.SEM_LIMITE);
-
-        // CNR: sem limite obrigatório na IN 93 (ACR recomenda > 1 para adulto).
+                UiKit.fmt(r.noise, 2, "HU"), null, AcrTolerances.Status.SEM_LIMITE);
         setLine(resCnr, "CNR",
-                UiKit.fmt(r.cnr, 2, null), "sem limite (ref. ACR > 1)",
-                AcrTolerances.Status.SEM_LIMITE);
-
-        // d' e AUC: índices de desempenho, sem limite normativo na IN 93.
+                UiKit.fmt(r.cnr, 2, null), null, AcrTolerances.Status.SEM_LIMITE);
         setLine(resDPrime, "Índice de detectabilidade d'",
-                iq != null ? UiKit.fmt(iq.dPrime, 3, null) : "-", "sem limite",
-                AcrTolerances.Status.SEM_LIMITE);
+                iq != null ? UiKit.fmt(iq.dPrime, 3, null) : "-", null, AcrTolerances.Status.SEM_LIMITE);
         setLine(resAuc, "AUC",
-                iq != null ? UiKit.fmt(iq.auc, 3, null) : "-", "sem limite",
-                AcrTolerances.Status.SEM_LIMITE);
+                iq != null ? UiKit.fmt(iq.auc, 3, null) : "-", null, AcrTolerances.Status.SEM_LIMITE);
 
         if (excelArea != null) excelArea.setText(r.excelLine == null ? "" : r.excelLine);
     }
 
-    /** Preenche uma linha "rótulo: valor | (tolerância) | status" com cor de conformidade. */
+    /**
+     * Preenche uma linha "rótulo: valor [tolerância] [status]". Quando não há
+     * tolerância normativa (tol == null e status SEM_LIMITE) não escreve nenhum
+     * comentário: mostra apenas rótulo e valor.
+     */
     private static void setLine(JLabel label, String name, String value, String tol,
                                 AcrTolerances.Status st) {
         if (label == null) return;
-        label.setText(String.format(
-                "<html><b>%s:</b> %s &nbsp;<font color='#787E88'>(%s)</font> &nbsp;&ndash;&nbsp; <b>%s</b></html>",
-                name, value, tol, st.label));
-        label.setForeground(statusColor(st));
+        boolean noLimit = (st == AcrTolerances.Status.SEM_LIMITE);
+        String html;
+        if (noLimit) {
+            String tolPart = (tol == null || tol.isEmpty())
+                    ? "" : " &nbsp;<font color='#787E88'>(" + tol + ")</font>";
+            html = String.format("<html><b>%s:</b> %s%s</html>", name, value, tolPart);
+            label.setForeground(UiKit.TEXT);
+        } else {
+            String tolPart = (tol == null || tol.isEmpty())
+                    ? "" : " &nbsp;<font color='#787E88'>(" + tol + ")</font>";
+            html = String.format("<html><b>%s:</b> %s%s &nbsp;&ndash;&nbsp; <b>%s</b></html>",
+                    name, value, tolPart, st.label);
+            label.setForeground(statusColor(st));
+        }
+        label.setText(html);
     }
 
     private static java.awt.Color statusColor(AcrTolerances.Status st) {
@@ -425,12 +433,10 @@ public class AcrQcPanel {
     private static void resetResults() {
         if (excelArea != null) excelArea.setText("");
         if (geometryLabel != null) geometryLabel.setText("Fatias analisadas: -");
-        for (JLabel l : new JLabel[]{resThickness, resDistance, resNoise,
-                resCnr, resDPrime, resAuc}) if (l != null) {
+        for (JLabel l : new JLabel[]{resCtWater, resCtAirOut, resUniformity, resThickness,
+                resDistance, resNoise, resCnr, resDPrime, resAuc}) if (l != null) {
             l.setText("-"); l.setForeground(UiKit.MUTED);
         }
-        lastExcelLine = "";
-        if (copyBtn != null) copyBtn.setEnabled(false);
     }
 
     private static void setBusy(boolean busy) {
@@ -441,19 +447,6 @@ public class AcrQcPanel {
     private static void status(String text, Color color) {
         statusLabel.setText(text);
         statusLabel.setForeground(color);
-    }
-
-    private static void copyExcelLine() {
-        if (lastExcelLine.isEmpty()) return;
-        Toolkit.getDefaultToolkit().getSystemClipboard()
-                .setContents(new StringSelection(lastExcelLine), null);
-        status("Linha copiada para a área de transferência.", UiKit.OK);
-    }
-
-    private static void showRoiManager() {
-        ij.plugin.frame.RoiManager m = ij.plugin.frame.RoiManager.getInstance();
-        if (m == null) m = new ij.plugin.frame.RoiManager();
-        m.setVisible(true);
     }
 
     private static String safeMessage(Exception ex) {
