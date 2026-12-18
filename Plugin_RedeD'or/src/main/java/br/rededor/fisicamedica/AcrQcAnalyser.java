@@ -127,6 +127,9 @@ public class AcrQcAnalyser {
         public double sliceThicknessTop = Double.NaN;    // medido rampas superiores (mm)
         public double sliceThicknessBottom = Double.NaN; // medido rampas inferiores (mm)
         public String sliceThicknessNote = "";           // aviso de confiabilidade
+        // Perfis das 4 rampas (HU ao longo da altura do retangulo) para o grafico.
+        public double[] thkProfSup1, thkProfSup2, thkProfInf1, thkProfInf2;
+        public double thkProfStepMm = Double.NaN;        // passo do eixo (mm/amostra = ls.py)
 
         // Exatidao de distancia entre pinos (mm)
         public int pinSlice = -1;
@@ -854,6 +857,13 @@ public class AcrQcAnalyser {
 
         r.sliceThicknessTop = (pS1 + pS2) / 2.0;
         r.sliceThicknessBottom = (pI1 + pI2) / 2.0;
+
+        // Expoe os perfis das rampas para o grafico de sinais da aba de espessura.
+        r.thkProfSup1 = profS1;
+        r.thkProfSup2 = profS2;
+        r.thkProfInf1 = profI1;
+        r.thkProfInf2 = profI2;
+        r.thkProfStepMm = ls.py;
     }
 
     /**
@@ -1085,6 +1095,10 @@ public class AcrQcAnalyser {
         public int lowestContrastInsertId = -1;
         public double[] ttfFreqSel;          // TTF do insert de menor contraste
         public double[] ttfDataSel;
+        // f50/f10 por insert (chaveado pelo id do insert em 'ttf')
+        public final java.util.Map<Integer, Double> ttfF50 = new java.util.HashMap<>();
+        public final java.util.Map<Integer, Double> ttfF10 = new java.util.HashMap<>();
+        public java.util.List<Integer> ttfSliceList = new java.util.ArrayList<>(); // fatias usadas na TTF
 
         // NPS (fatias centrais do modulo uniforme, afastadas das interfaces)
         public double[] npsFreq;
@@ -1099,6 +1113,8 @@ public class AcrQcAnalyser {
         public int ttfSlicesUsed = 0;
         public double npsRoiSizeMm = NPS_ROI_SIZE_MM;
         public double npsDistributionRadiusMm = NPS_DIST_RADIUS_MM;
+        public int npsNumRois = NPS_NUM_ROIS;
+        public java.util.List<Integer> npsSliceList = new java.util.ArrayList<>(); // fatias usadas na NPS
         public final List<RoiRecord> rois = new ArrayList<>();
 
         // d' / AUC (tarefa 6mm diametro -> raio 3mm, 6 HU)
@@ -1189,6 +1205,153 @@ public class AcrQcAnalyser {
         return q;
     }
 
+    // ------------------------------------------------------------------
+    // Reanalise interativa (abas Ruido / Resolucao / Espessura)
+    //
+    // A UI pode recalcular um teste isolado com parametros proprios, sem rodar
+    // o pipeline completo. Cada metodo recarrega a serie, remapeia os modulos e
+    // devolve os campos pertinentes dentro de um ImageQualityResult/AcrQcResult.
+    // ------------------------------------------------------------------
+
+    /** Geometria do phantom resolvida, para a UI oferecer as fatias disponiveis. */
+    public static class PhantomGeometry {
+        public boolean ok = false;
+        public String message = "";
+        public int phantomStart = -1, phantomEnd = -1;
+        public List<Integer> insertSlices = new ArrayList<>();   // Modulo 1 (TTF/espessura)
+        public List<Integer> uniformSlices = new ArrayList<>();  // modulo uniforme (NPS)
+        public List<Integer> cleanUniformSlices = new ArrayList<>(); // uniformes sem interface
+        public int mod1Center = -1, uniformCenter = -1;
+    }
+
+    /** Resolve os limites do phantom e o mapa de modulos de uma serie. */
+    public static PhantomGeometry resolveGeometry(SeriesData sd) {
+        PhantomGeometry g = new PhantomGeometry();
+        if (sd == null || sd.getFiles().isEmpty()) { g.message = "Nenhuma serie ativa."; return g; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { g.message = "Nao foi possivel carregar a serie."; return g; }
+        int[] limits = findPhantomLimits(ls.stack, ls.cal, ls.px, ls.py);
+        if (limits[0] == -1) { g.message = "Phantom nao localizado."; return g; }
+        ModuleMap mm = mapModules(ls, limits[0], limits[1]);
+        if (mm.insertSlices.isEmpty()) { g.message = "Modulo 1 nao encontrado."; return g; }
+
+        g.phantomStart = limits[0];
+        g.phantomEnd = limits[1];
+        g.insertSlices = new ArrayList<>(mm.insertSlices);
+        Collections.sort(g.insertSlices);
+        g.uniformSlices = new ArrayList<>(mm.uniformSlices);
+        Collections.sort(g.uniformSlices);
+        g.mod1Center = mm.insertSlices.get(mm.insertSlices.size() / 2);
+        g.uniformCenter = mm.uniformCenter;
+
+        List<Integer> clean = new ArrayList<>(mm.uniformSlices);
+        Collections.sort(clean);
+        if (clean.isEmpty() && !mm.beadsSlices.isEmpty()) {
+            int bs = Collections.min(mm.beadsSlices), be = Collections.max(mm.beadsSlices);
+            clean = filterUniformitySlices(ls.stack, bs, be, ls.cal, ls.px, ls.py);
+        }
+        clean = rejectContaminatedSlices(ls, clean);
+        g.cleanUniformSlices = clean;
+        g.ok = true;
+        return g;
+    }
+
+    /**
+     * Reanalisa a NPS com os parametros do usuario (sempre com detrending).
+     * @param slices fatias a usar; se null/vazio, usa as uniformes limpas.
+     */
+    public static ImageQualityResult reanalyzeNps(SeriesData sd, List<Integer> slices,
+                                                  double roiSizeMm, double distRadiusMm, int numRois) {
+        ImageQualityResult q = new ImageQualityResult();
+        if (sd == null || sd.getFiles().isEmpty()) { q.message = "Nenhuma serie ativa."; return q; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { q.message = "Nao foi possivel carregar a serie."; return q; }
+        q.cal = ls.cal;
+
+        List<Integer> use = slices;
+        if (use == null || use.isEmpty()) {
+            PhantomGeometry g = resolveGeometry(sd);
+            if (!g.ok) { q.message = g.message; return q; }
+            use = g.cleanUniformSlices;
+        }
+        computeNps(ls, use, q, roiSizeMm, distRadiusMm, numRois);
+        q.ok = q.npsData != null;
+        return q;
+    }
+
+    /**
+     * Reanalisa a TTF num conjunto de fatias do Modulo 1 escolhido pelo usuario.
+     * @param slices fatias a usar; se null/vazio, usa o Modulo 1 sem as bordas.
+     */
+    public static ImageQualityResult reanalyzeTtf(SeriesData sd, List<Integer> slices) {
+        ImageQualityResult q = new ImageQualityResult();
+        if (sd == null || sd.getFiles().isEmpty()) { q.message = "Nenhuma serie ativa."; return q; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { q.message = "Nao foi possivel carregar a serie."; return q; }
+        q.cal = ls.cal;
+
+        List<Integer> use = slices;
+        if (use == null || use.isEmpty()) {
+            PhantomGeometry g = resolveGeometry(sd);
+            if (!g.ok) { q.message = g.message; return q; }
+            List<int[]> segs = contiguousSegments(g.insertSlices);
+            int[] best = segs.get(0);
+            for (int[] s : segs) if ((s[1] - s[0]) > (best[1] - best[0])) best = s;
+            use = new ArrayList<>();
+            for (int z = best[0]; z <= best[1]; z++) use.add(z);
+            if (use.size() > 2) use = use.subList(1, use.size() - 1);
+        }
+        computeTtf(ls, use, q);
+        q.ok = q.ttf != null && !q.ttf.ttfs.isEmpty();
+        return q;
+    }
+
+    /**
+     * Reanalisa o CNR do baixo contraste numa fatia especifica do Modulo 2.
+     * @param slice fatia a usar; se &lt;= 0, usa o centro do modulo de baixo contraste.
+     */
+    public static AcrQcResult reanalyzeLowContrast(SeriesData sd, int slice) {
+        AcrQcResult r = new AcrQcResult();
+        if (sd == null || sd.getFiles().isEmpty()) { r.message = "Nenhuma serie ativa."; return r; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { r.message = "Nao foi possivel carregar a serie."; return r; }
+
+        PhantomGeometry g = resolveGeometry(sd);
+        if (!g.ok) { r.message = g.message; return r; }
+
+        int use = slice;
+        if (use <= 0) {
+            // Centro do bloco de baixo contraste; na ausencia, uniforme adjacente aos inserts.
+            ModuleMap mm = mapModules(ls, g.phantomStart, g.phantomEnd);
+            use = mm.lowContrastCenter;
+            if (use < 1) use = nearestUniformToInserts(mm, g.mod1Center);
+            if (use < 1) use = g.uniformCenter;
+        }
+        r.lowContrastSlice = use;
+        measureLowContrast(ls, r, use);
+        r.found = true;
+        return r;
+    }
+
+    /**
+     * Reanalisa a espessura de corte numa fatia especifica do Modulo 1.
+     * @param slice fatia a usar; se &lt;= 0, usa o centro do Modulo 1.
+     */
+    public static AcrQcResult reanalyzeSliceThickness(SeriesData sd, int slice) {
+        AcrQcResult r = new AcrQcResult();
+        if (sd == null || sd.getFiles().isEmpty()) { r.message = "Nenhuma serie ativa."; return r; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { r.message = "Nao foi possivel carregar a serie."; return r; }
+
+        PhantomGeometry g = resolveGeometry(sd);
+        if (!g.ok) { r.message = g.message; return r; }
+        r.mod1Center = (slice > 0) ? slice : g.mod1Center;
+        r.sliceThicknessDicom = readSliceThicknessDicom(sd);
+        measureSliceThickness(ls, r);
+        r.found = true;
+        return r;
+    }
+
     // Margem de seguranca (mm) para afastar as fatias de NPS das INTERFACES
     // entre modulos do phantom. Cada modulo do ACR tem 40mm; proximo das
     // interfaces ha volume parcial do modulo vizinho (ex.: beads) que contamina
@@ -1270,6 +1433,7 @@ public class AcrQcAnalyser {
             if (mtf == null || mtf.ttfs.isEmpty()) return;
             q.ttf = mtf;
             q.ttfSlicesUsed = slices.size();
+            q.ttfSliceList = new ArrayList<>(slices);
 
             // Guarda os contornos efetivamente usados pela TTF, traduzindo a
             // posicao local do substack para a fatia global da serie.
@@ -1303,17 +1467,58 @@ public class AcrQcAnalyser {
                 q.ttfDataSel = mtf.ttfs.get(bestId);
                 q.ttfFreqSel = mtf.freqs.get(bestId);
             }
+
+            // f50/f10 de cada insert (interpolacao linear no cruzamento descendente).
+            for (Integer id : mtf.ttfs.keySet()) {
+                double[] freq = mtf.freqs.get(id);
+                double[] data = mtf.ttfs.get(id);
+                q.ttfF50.put(id, findFrequencyAtLevel(freq, data, 0.5));
+                q.ttfF10.put(id, findFrequencyAtLevel(freq, data, 0.1));
+            }
         } catch (Exception e) {
             q.message = "Falha no calculo da TTF: " + e.getMessage();
         }
     }
 
+    /**
+     * Frequencia (ciclos/mm) onde a curva TTF cruza o nivel-alvo (ex.: 0.5 ou
+     * 0.1) de cima para baixo, por interpolacao linear. Assume TTF normalizada a
+     * 1.0 em frequencia zero. Retorna NaN se a curva nunca atingir o nivel.
+     */
+    static double findFrequencyAtLevel(double[] freq, double[] ttf, double targetLevel) {
+        if (freq == null || ttf == null || freq.length == 0 || ttf.length == 0) return Double.NaN;
+        for (int i = 0; i < ttf.length - 1; i++) {
+            if (ttf[i] >= targetLevel && ttf[i + 1] <= targetLevel) {
+                double f0 = freq[i], f1 = freq[i + 1];
+                double t0 = ttf[i], t1 = ttf[i + 1];
+                if (t0 == t1) return f0;
+                return f0 + (targetLevel - t0) * (f1 - f0) / (t1 - t0);
+            }
+        }
+        return Double.NaN;
+    }
+
     private static void computeNps(LoadedSeries ls, List<Integer> slices, ImageQualityResult q) {
+        computeNps(ls, slices, q, NPS_ROI_SIZE_MM, NPS_DIST_RADIUS_MM, NPS_NUM_ROIS);
+    }
+
+    /**
+     * Calcula a NPS com parametros explicitos (usado tanto no pipeline padrao
+     * quanto na reanalise interativa da aba de Ruido). Detrending de 2a ordem
+     * sempre aplicado.
+     */
+    private static void computeNps(LoadedSeries ls, List<Integer> slices, ImageQualityResult q,
+                                   double roiSizeMm, double distRadiusMm, int numRois) {
         if (slices == null || slices.isEmpty()) { q.message = "Nenhuma fatia uniforme para NPS."; return; }
 
-        int roiSizePx = (int) Math.round(NPS_ROI_SIZE_MM / ls.px);
+        q.npsRoiSizeMm = roiSizeMm;
+        q.npsDistributionRadiusMm = distRadiusMm;
+        q.npsNumRois = numRois;
+        q.npsSliceList = new ArrayList<>(slices);
+
+        int roiSizePx = (int) Math.round(roiSizeMm / ls.px);
         if (roiSizePx % 2 != 0) roiSizePx++; // par facilita FFT/centro
-        double distRadiusPx = NPS_DIST_RADIUS_MM / ls.px;
+        double distRadiusPx = distRadiusMm / ls.px;
 
         double[][] sumNPS2D = new double[roiSizePx][roiSizePx];
         int validRecords = 0;
@@ -1327,7 +1532,7 @@ public class AcrQcAnalyser {
             if (phantom == null) continue;
             addRoiRecord(q.rois, phantom, "NPS | Contorno do phantom", z, "NPS");
             List<Roi> records = Segmenter.createCircularRecordRois(
-                    ip, ls.cal, phantom, NPS_NUM_ROIS, roiSizePx, distRadiusPx, false, z);
+                    ip, ls.cal, phantom, numRois, roiSizePx, distRadiusPx, false, z);
 
             int roiNumber = 0;
             for (Roi rec : records) {
