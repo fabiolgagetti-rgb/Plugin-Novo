@@ -2,26 +2,25 @@ package br.rededor.fisicamedica;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
+import java.awt.Font;
+import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 
 /**
- * Aba "Espessura de corte". Mostra os parâmetros (fatia analisada e espessura
- * nominal DICOM), o gráfico dos sinais (perfis das rampas) e o resultado medido
- * para as rampas superior e inferior. Reanalisável mudando a fatia analisada.
+ * Aba "Espessura de corte". Parâmetros no topo (fatia analisada), resultados em
+ * texto simples e quatro gráficos separados das rampas (superior esq./dir. e
+ * inferior esq./dir.). Reanalisável por fatia.
  */
 public class SliceThicknessTabPanel implements AcrResults.Listener {
 
@@ -29,9 +28,9 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
 
     private JTextField sliceField;
     private JLabel statusLabel;
-    private UiKit.Card cardSlice, cardDicom, cardTop, cardBottom;
-    private XyChartPanel chart;
-    private JButton reanalyzeBtn;
+    private JTextArea resultsArea;
+    private XyChartPanel chartSup1, chartSup2, chartInf1, chartInf2;
+    private JButton analyzeBtn;
 
     public static JPanel create() {
         instance = new SliceThicknessTabPanel();
@@ -44,59 +43,66 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
         root.setBackground(UiKit.BG);
         root.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
-        JPanel top = new JPanel();
-        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-        top.setBackground(UiKit.BG);
-        top.add(buildParams());
-        top.add(Box.createVerticalStrut(8));
-        top.add(buildSummary());
-
-        chart = new XyChartPanel("", "Posição (mm)", "HU");
-        JPanel chartSection = UiKit.section("Sinais das rampas (perfis)");
-        chartSection.add(chart, BorderLayout.CENTER);
-
-        root.add(top, BorderLayout.NORTH);
-        root.add(chartSection, BorderLayout.CENTER);
+        root.add(buildTop(), BorderLayout.NORTH);
+        root.add(buildCharts(), BorderLayout.CENTER);
         return root;
     }
 
-    private JPanel buildParams() {
-        JPanel section = UiKit.section("Parâmetros da espessura de corte");
-        UiKit.constrainHeight(section, 110);
-        JPanel grid = new JPanel(new GridBagLayout());
-        grid.setBackground(UiKit.BG);
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(3, 5, 3, 5);
-        g.anchor = GridBagConstraints.WEST;
-        g.fill = GridBagConstraints.HORIZONTAL;
+    private JPanel buildTop() {
+        JPanel top = new JPanel(new BorderLayout(6, 6));
+        top.setBackground(UiKit.BG);
 
+        JPanel params = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        params.setBackground(UiKit.BG);
+        params.setBorder(BorderFactory.createTitledBorder("Parâmetros"));
         sliceField = new JTextField("", 6);
-        g.gridx = 0; g.gridy = 0; grid.add(bold("Fatia analisada (vazio = centro do Módulo 1):"), g);
-        g.gridx = 1; g.weightx = 1; grid.add(sliceField, g);
-
-        reanalyzeBtn = new JButton("Reanalisar espessura");
+        analyzeBtn = new JButton("Analisar");
         statusLabel = UiKit.muted("Aguardando análise do phantom ACR.");
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        actions.setBackground(UiKit.BG);
-        actions.add(reanalyzeBtn);
-        actions.add(statusLabel);
-        g.gridx = 0; g.gridy = 1; g.gridwidth = 2;
-        grid.add(actions, g);
+        params.add(bold("Fatia:"));
+        params.add(sliceField);
+        params.add(analyzeBtn);
+        params.add(statusLabel);
+        analyzeBtn.addActionListener(e -> analyze());
 
-        reanalyzeBtn.addActionListener(e -> reanalyze());
-        section.add(grid, BorderLayout.CENTER);
-        return section;
+        resultsArea = new JTextArea(5, 40);
+        resultsArea.setEditable(false);
+        resultsArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        resultsArea.setBackground(Color.WHITE);
+        JPanel resultsWrap = new JPanel(new BorderLayout());
+        resultsWrap.setBorder(BorderFactory.createTitledBorder("Resultados"));
+        resultsWrap.add(resultsArea, BorderLayout.CENTER);
+
+        top.add(params, BorderLayout.NORTH);
+        top.add(resultsWrap, BorderLayout.CENTER);
+        return top;
     }
 
-    private JPanel buildSummary() {
-        JPanel section = UiKit.section("Resultados");
-        UiKit.constrainHeight(section, 110);
-        cardSlice = new UiKit.Card("Fatia analisada");
-        cardDicom = new UiKit.Card("Espessura DICOM");
-        cardTop = new UiKit.Card("Medida (superior)");
-        cardBottom = new UiKit.Card("Medida (inferior)");
-        section.add(UiKit.cardRow(cardSlice, cardDicom, cardTop, cardBottom), BorderLayout.CENTER);
-        return section;
+    private JPanel buildCharts() {
+        JPanel grid = new JPanel(new GridLayout(2, 2, 8, 8));
+        grid.setBackground(UiKit.BG);
+        chartSup1 = chart("Rampa superior esquerda");
+        chartSup2 = chart("Rampa superior direita");
+        chartInf1 = chart("Rampa inferior esquerda");
+        chartInf2 = chart("Rampa inferior direita");
+        grid.add(wrapChart("Superior esquerda", chartSup1));
+        grid.add(wrapChart("Superior direita", chartSup2));
+        grid.add(wrapChart("Inferior esquerda", chartInf1));
+        grid.add(wrapChart("Inferior direita", chartInf2));
+        return grid;
+    }
+
+    private XyChartPanel chart(String title) {
+        XyChartPanel c = new XyChartPanel("", "Posição (mm)", "HU");
+        c.setPreferredSize(new Dimension(380, 220));
+        return c;
+    }
+
+    private JPanel wrapChart(String title, XyChartPanel chart) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBorder(BorderFactory.createTitledBorder(title));
+        p.setBackground(UiKit.BG);
+        p.add(chart, BorderLayout.CENTER);
+        return p;
     }
 
     private static JLabel bold(String s) {
@@ -109,43 +115,33 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
     @Override
     public void onResultsUpdated() {
         AcrQcAnalyser.AcrQcResult qc = AcrResults.qc();
-        if (qc != null && qc.mod1Center > 0) {
-            sliceField.setText(String.valueOf(qc.mod1Center));
-        }
+        if (qc != null && qc.mod1Center > 0) sliceField.setText(String.valueOf(qc.mod1Center));
         display(qc, "Resultado da análise do phantom.");
     }
 
-    private void reanalyze() {
+    private void analyze() {
         final SeriesData sd = AcrResults.series() != null
                 ? AcrResults.series() : ImageOpener.getActiveSeriesData();
-        if (sd == null || sd.getFiles().isEmpty()) {
-            setStatus("Nenhuma série ativa.", UiKit.ERR);
-            return;
-        }
+        if (sd == null || sd.getFiles().isEmpty()) { setStatus("Nenhuma série ativa.", UiKit.ERR); return; }
         final int slice;
         try {
             String t = sliceField.getText().trim();
             slice = t.isEmpty() ? -1 : Integer.parseInt(t);
-        } catch (Exception ex) {
-            setStatus("Fatia inválida.", UiKit.ERR);
-            return;
-        }
-        reanalyzeBtn.setEnabled(false);
-        setStatus("Reanalisando espessura...", UiKit.ACCENT);
+        } catch (Exception ex) { setStatus("Fatia inválida.", UiKit.ERR); return; }
+
+        analyzeBtn.setEnabled(false);
+        setStatus("Analisando espessura...", UiKit.ACCENT);
         new SwingWorker<AcrQcAnalyser.AcrQcResult, Void>() {
-            @Override
-            protected AcrQcAnalyser.AcrQcResult doInBackground() {
+            @Override protected AcrQcAnalyser.AcrQcResult doInBackground() {
                 return AcrQcAnalyser.reanalyzeSliceThickness(sd, slice);
             }
-            @Override
-            protected void done() {
+            @Override protected void done() {
                 try {
                     AcrQcAnalyser.AcrQcResult res = get();
                     if (res == null || !res.found) {
                         setStatus("Falha: " + (res == null ? "sem resultado" : res.message), UiKit.ERR);
                         return;
                     }
-                    // Atualiza os campos de espessura no resultado compartilhado.
                     AcrQcAnalyser.AcrQcResult shared = AcrResults.qc();
                     if (shared != null) {
                         shared.sliceThicknessTop = res.sliceThicknessTop;
@@ -158,7 +154,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
                         shared.thkProfStepMm = res.thkProfStepMm;
                         shared.mod1Center = res.mod1Center;
                     }
-                    display(res, "Reanálise concluída. ROIs atualizadas.");
+                    display(res, "Análise concluída. ROIs atualizadas.");
                     RoiPublisher.removeByTestMarker("Espessura");
                     RoiPublisher.publish(
                             AcrResults.image() != null ? AcrResults.image() : ImageOpener.getActiveImagePlus(),
@@ -166,7 +162,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
                 } catch (Exception ex) {
                     setStatus("Erro: " + ex.getMessage(), UiKit.ERR);
                 } finally {
-                    reanalyzeBtn.setEnabled(true);
+                    analyzeBtn.setEnabled(true);
                 }
             }
         }.execute();
@@ -174,35 +170,41 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
 
     private void display(AcrQcAnalyser.AcrQcResult qc, String okStatus) {
         if (qc == null) {
-            cardSlice.set("-"); cardDicom.set("-"); cardTop.set("-"); cardBottom.set("-");
-            chart.clear();
+            resultsArea.setText("");
+            chartSup1.clear(); chartSup2.clear(); chartInf1.clear(); chartInf2.clear();
             return;
         }
-        cardSlice.set(qc.mod1Center > 0 ? String.valueOf(qc.mod1Center) : "-");
-        cardDicom.set(UiKit.fmt(qc.sliceThicknessDicom, 2, "mm"));
-        cardTop.set(UiKit.fmt(qc.sliceThicknessTop, 2, "mm"));
-        cardBottom.set(UiKit.fmt(qc.sliceThicknessBottom, 2, "mm"));
+        StringBuilder sb = new StringBuilder();
+        sb.append("Fatia analisada: ").append(qc.mod1Center > 0 ? qc.mod1Center : "-").append('\n');
+        sb.append("Espessura DICOM: ").append(fmt(qc.sliceThicknessDicom, "mm")).append('\n');
+        sb.append("Medida (superior): ").append(fmt(qc.sliceThicknessTop, "mm")).append('\n');
+        sb.append("Medida (inferior): ").append(fmt(qc.sliceThicknessBottom, "mm")).append('\n');
+        resultsArea.setText(sb.toString());
 
-        List<XyChartPanel.Series> series = new ArrayList<>();
         double step = Double.isNaN(qc.thkProfStepMm) ? 1.0 : qc.thkProfStepMm;
-        addProfile(series, "Rampa sup. 1", qc.thkProfSup1, step);
-        addProfile(series, "Rampa sup. 2", qc.thkProfSup2, step);
-        addProfile(series, "Rampa inf. 1", qc.thkProfInf1, step);
-        addProfile(series, "Rampa inf. 2", qc.thkProfInf2, step);
-        if (series.isEmpty()) chart.clear(); else chart.setSeries(series);
+        setChart(chartSup1, "Sup. esq.", qc.thkProfSup1, step);
+        setChart(chartSup2, "Sup. dir.", qc.thkProfSup2, step);
+        setChart(chartInf1, "Inf. esq.", qc.thkProfInf1, step);
+        setChart(chartInf2, "Inf. dir.", qc.thkProfInf2, step);
         setStatus(okStatus, UiKit.OK);
     }
 
-    private static void addProfile(List<XyChartPanel.Series> series, String name,
-                                   double[] prof, double stepMm) {
-        if (prof == null || prof.length == 0) return;
+    private static void setChart(XyChartPanel chart, String name, double[] prof, double stepMm) {
+        if (prof == null || prof.length == 0) { chart.clear(); return; }
         double[] x = new double[prof.length];
         for (int i = 0; i < prof.length; i++) x[i] = i * stepMm;
-        series.add(new XyChartPanel.Series(name, x, prof));
+        List<XyChartPanel.Series> s = new ArrayList<>();
+        s.add(new XyChartPanel.Series(name, x, prof));
+        chart.setSeries(s);
     }
 
     private void setStatus(String text, Color color) {
         statusLabel.setText(text);
         statusLabel.setForeground(color);
+    }
+
+    private static String fmt(double v, String unit) {
+        if (Double.isNaN(v)) return "N/A";
+        return String.format(java.util.Locale.US, "%.2f %s", v, unit).trim();
     }
 }

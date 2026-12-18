@@ -318,8 +318,17 @@ public class TtfPanel {
                 strI0 = df.format(I0) + " HU";
                 strI1 = df.format(I1) + " HU";
             }
-            
-            JLabel statsLabel = new JLabel("I0: "+strI0+" | I1: "+strI1+" | Contrast: " + strContrast);
+
+            double[] freq = accumulatedTtfResult.freqs.get(id);
+            double[] ttf = accumulatedTtfResult.ttfs.get(id);
+            double f50 = findFrequencyAtLevel(freq, ttf, 0.5);
+            double f10 = findFrequencyAtLevel(freq, ttf, 0.1);
+            String strF50 = Double.isNaN(f50) ? "N/A" : df.format(f50);
+            String strF10 = Double.isNaN(f10) ? "N/A" : df.format(f10);
+
+            JLabel statsLabel = new JLabel("I0: " + strI0 + " | I1: " + strI1
+                    + " | Contrast: " + strContrast
+                    + " | TTF 50%: " + strF50 + " cy/mm | TTF 10%: " + strF10 + " cy/mm");
             statsLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 12));
             
             cbGbc.gridx = 1; cbGbc.gridy = row; cbGbc.weightx = 1.0;
@@ -415,6 +424,29 @@ public class TtfPanel {
         tableFrame.setVisible(true);
     }
     
+    /**
+     * Frequencia (cy/mm) onde a TTF cruza o nivel-alvo (0.5 ou 0.1) de cima para
+     * baixo, por interpolacao linear. NaN se nunca atingir o nivel.
+     */
+    private static double findFrequencyAtLevel(double[] freq, double[] ttf, double level) {
+        if (freq == null || ttf == null || freq.length == 0 || ttf.length == 0) return Double.NaN;
+        for (int i = 0; i < ttf.length - 1; i++) {
+            if (ttf[i] >= level && ttf[i + 1] <= level) {
+                double f0 = freq[i], f1 = freq[i + 1];
+                double t0 = ttf[i], t1 = ttf[i + 1];
+                if (t0 == t1) return f0;
+                return f0 + (level - t0) * (f1 - f0) / (t1 - t0);
+            }
+        }
+        return Double.NaN;
+    }
+
+    /** Pre-preenche o intervalo de fatias (usado quando a analise vem da aba CQ ACR). */
+    public static void setSliceRange(int start, int end) {
+        if (startSliceField != null) startSliceField.setText(String.valueOf(start));
+        if (endSliceField != null) endSliceField.setText(String.valueOf(end));
+    }
+
     public static String getDetectionMode() {
         return (String) detectionModeCombo.getSelectedItem();
     }

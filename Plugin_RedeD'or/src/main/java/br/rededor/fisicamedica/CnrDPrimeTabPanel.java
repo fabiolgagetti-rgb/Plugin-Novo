@@ -2,36 +2,32 @@ package br.rededor.fisicamedica;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Font;
 import java.awt.FlowLayout;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 
 /**
- * Aba "CNR e d'". Mostra o CNR medido na estrutura de baixo contraste (cilindro
- * de 25 mm de diâmetro do ACR; ROI de medida menor que a estrutura) e o índice
- * de detectabilidade d' / AUC para a tarefa de 6 mm de diâmetro e 6 HU.
- *
- * O CNR é reanalisável por seleção de fatia. O d' NÃO é recalculado aqui porque
- * depende das análises de TTF e NPS; ele reflete o último valor do pipeline.
+ * Aba "CNR e d'". Em cima, o CNR da estrutura de baixo contraste do ACR
+ * (cilindro de 25 mm; ROI de medida menor que a estrutura), com parâmetro de
+ * fatia e resultado em texto. Embaixo, o painel NPWE avançado (parâmetros da
+ * tarefa + eye filter, pré-preenchidos e ajustáveis, resultado de d'/AUC e o
+ * botão de visualização da tarefa).
  */
 public class CnrDPrimeTabPanel implements AcrResults.Listener {
 
     private static CnrDPrimeTabPanel instance;
 
     private JTextField sliceField;
-    private JLabel statusLabel, signalValue, backgroundValue, taskValue, sliceCnrValue;
-    private UiKit.Card cardCnr, cardDPrime, cardAuc;
-    private JButton reanalyzeBtn;
+    private JLabel statusLabel;
+    private JTextArea cnrArea;
+    private JButton analyzeBtn;
 
     public static JPanel create() {
         instance = new CnrDPrimeTabPanel();
@@ -44,78 +40,41 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
         root.setBackground(UiKit.BG);
         root.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(UiKit.BG);
-        content.add(buildCards());
-        content.add(Box.createVerticalStrut(8));
-        content.add(buildCnrSection());
-        content.add(Box.createVerticalStrut(8));
-        content.add(buildDPrimeSection());
-        content.add(Box.createVerticalGlue());
+        // --- Seção CNR (topo) ---
+        JPanel cnrSection = new JPanel(new BorderLayout(6, 6));
+        cnrSection.setBackground(UiKit.BG);
+        cnrSection.setBorder(BorderFactory.createTitledBorder(
+                "Baixo contraste / CNR (cilindro de 25 mm de diâmetro)"));
 
-        root.add(content, BorderLayout.CENTER);
-        return root;
-    }
-
-    private JPanel buildCards() {
-        JPanel section = UiKit.section("Resumo");
-        UiKit.constrainHeight(section, 110);
-        cardCnr = new UiKit.Card("CNR (baixo contraste)");
-        cardDPrime = new UiKit.Card("Índice d′ (NPWE)");
-        cardAuc = new UiKit.Card("AUC");
-        section.add(UiKit.cardRow(cardCnr, cardDPrime, cardAuc), BorderLayout.CENTER);
-        return section;
-    }
-
-    private JPanel buildCnrSection() {
-        JPanel section = UiKit.section("Baixo contraste / CNR (cilindro de 25 mm de diâmetro)");
-        UiKit.constrainHeight(section, 150);
-
-        JPanel grid = new JPanel(new GridBagLayout());
-        grid.setBackground(UiKit.BG);
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(2, 6, 2, 16);
-        g.anchor = GridBagConstraints.WEST;
-
-        signalValue = UiKit.value();
-        backgroundValue = UiKit.value();
-        sliceCnrValue = UiKit.value();
-        g.gridx = 0; g.gridy = 0; grid.add(UiKit.keyValue("Sinal (massa):", signalValue), g);
-        g.gridx = 1; grid.add(UiKit.keyValue("Fundo:", backgroundValue), g);
-        g.gridx = 2; grid.add(UiKit.keyValue("Fatia:", sliceCnrValue), g);
-
+        JPanel cnrParams = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        cnrParams.setBackground(UiKit.BG);
         sliceField = new JTextField("", 6);
-        reanalyzeBtn = new JButton("Reanalisar CNR");
+        analyzeBtn = new JButton("Analisar");
         statusLabel = UiKit.muted("Aguardando análise do phantom ACR.");
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        actions.setBackground(UiKit.BG);
-        actions.add(bold("Fatia (vazio = auto):"));
-        actions.add(sliceField);
-        actions.add(reanalyzeBtn);
-        actions.add(statusLabel);
-        g.gridx = 0; g.gridy = 1; g.gridwidth = 3;
-        grid.add(actions, g);
+        cnrParams.add(bold("Fatia:"));
+        cnrParams.add(sliceField);
+        cnrParams.add(analyzeBtn);
+        cnrParams.add(statusLabel);
+        analyzeBtn.addActionListener(e -> analyzeCnr());
 
-        reanalyzeBtn.addActionListener(e -> reanalyze());
-        section.add(grid, BorderLayout.CENTER);
-        return section;
-    }
+        cnrArea = new JTextArea(4, 40);
+        cnrArea.setEditable(false);
+        cnrArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        cnrArea.setBackground(Color.WHITE);
+        cnrArea.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
 
-    private JPanel buildDPrimeSection() {
-        JPanel section = UiKit.section("Índice de detectabilidade d′ (tarefa 6 mm de diâmetro, 6 HU)");
-        UiKit.constrainHeight(section, 90);
-        JPanel grid = new JPanel(new GridBagLayout());
-        grid.setBackground(UiKit.BG);
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(2, 6, 2, 16);
-        g.anchor = GridBagConstraints.WEST;
-        taskValue = UiKit.value();
-        g.gridx = 0; g.gridy = 0; grid.add(UiKit.keyValue("Tarefa:", taskValue), g);
-        g.gridx = 1; grid.add(UiKit.muted(
-                "d′ calculado a partir da TTF e da NPS (reanalise nas abas Resolução e Ruído)."), g);
-        section.add(grid, BorderLayout.CENTER);
-        return section;
+        cnrSection.add(cnrParams, BorderLayout.NORTH);
+        cnrSection.add(cnrArea, BorderLayout.CENTER);
+
+        // --- Seção d' (NPWE avançado, embaixo) ---
+        JPanel dprimeSection = new JPanel(new BorderLayout());
+        dprimeSection.setBorder(BorderFactory.createTitledBorder(
+                "Índice de detectabilidade d' (modelo NPWE)"));
+        dprimeSection.add(DetectabilityIndexPanel.create(), BorderLayout.CENTER);
+
+        root.add(cnrSection, BorderLayout.NORTH);
+        root.add(dprimeSection, BorderLayout.CENTER);
+        return root;
     }
 
     private static JLabel bold(String s) {
@@ -128,36 +87,27 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
     @Override
     public void onResultsUpdated() {
         AcrQcAnalyser.AcrQcResult qc = AcrResults.qc();
-        if (qc != null && qc.lowContrastSlice > 0) {
-            sliceField.setText(String.valueOf(qc.lowContrastSlice));
-        }
-        display("Resultado da análise do phantom.");
+        if (qc != null && qc.lowContrastSlice > 0) sliceField.setText(String.valueOf(qc.lowContrastSlice));
+        displayCnr(qc, "Resultado da análise do phantom.");
     }
 
-    private void reanalyze() {
+    private void analyzeCnr() {
         final SeriesData sd = AcrResults.series() != null
                 ? AcrResults.series() : ImageOpener.getActiveSeriesData();
-        if (sd == null || sd.getFiles().isEmpty()) {
-            setStatus("Nenhuma série ativa.", UiKit.ERR);
-            return;
-        }
+        if (sd == null || sd.getFiles().isEmpty()) { setStatus("Nenhuma série ativa.", UiKit.ERR); return; }
         final int slice;
         try {
             String t = sliceField.getText().trim();
             slice = t.isEmpty() ? -1 : Integer.parseInt(t);
-        } catch (Exception ex) {
-            setStatus("Fatia inválida.", UiKit.ERR);
-            return;
-        }
-        reanalyzeBtn.setEnabled(false);
-        setStatus("Reanalisando CNR...", UiKit.ACCENT);
+        } catch (Exception ex) { setStatus("Fatia inválida.", UiKit.ERR); return; }
+
+        analyzeBtn.setEnabled(false);
+        setStatus("Analisando CNR...", UiKit.ACCENT);
         new SwingWorker<AcrQcAnalyser.AcrQcResult, Void>() {
-            @Override
-            protected AcrQcAnalyser.AcrQcResult doInBackground() {
+            @Override protected AcrQcAnalyser.AcrQcResult doInBackground() {
                 return AcrQcAnalyser.reanalyzeLowContrast(sd, slice);
             }
-            @Override
-            protected void done() {
+            @Override protected void done() {
                 try {
                     AcrQcAnalyser.AcrQcResult res = get();
                     if (res == null || !res.found) {
@@ -171,7 +121,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
                         shared.cnr = res.cnr;
                         shared.lowContrastSlice = res.lowContrastSlice;
                     }
-                    display("Reanálise concluída. ROIs atualizadas.");
+                    displayCnr(res, "Análise concluída. ROIs atualizadas.");
                     RoiPublisher.removeByTestMarker("CNR");
                     RoiPublisher.publish(
                             AcrResults.image() != null ? AcrResults.image() : ImageOpener.getActiveImagePlus(),
@@ -179,38 +129,27 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
                 } catch (Exception ex) {
                     setStatus("Erro: " + ex.getMessage(), UiKit.ERR);
                 } finally {
-                    reanalyzeBtn.setEnabled(true);
+                    analyzeBtn.setEnabled(true);
                 }
             }
         }.execute();
     }
 
-    private void display(String okStatus) {
-        AcrQcAnalyser.AcrQcResult qc = AcrResults.qc();
-        AcrQcAnalyser.ImageQualityResult iq = AcrResults.iq();
-
-        if (qc != null) {
-            cardCnr.set(UiKit.fmt(qc.cnr, 2, null));
-            signalValue.setText(measure(qc.lcSignal));
-            backgroundValue.setText(measure(qc.lcBackground));
-            sliceCnrValue.setText(qc.lowContrastSlice > 0 ? String.valueOf(qc.lowContrastSlice) : "-");
-        } else {
-            cardCnr.set("-"); signalValue.setText("-"); backgroundValue.setText("-"); sliceCnrValue.setText("-");
-        }
-        if (iq != null) {
-            cardDPrime.set(UiKit.fmt(iq.dPrime, 3, null));
-            cardAuc.set(UiKit.fmt(iq.auc, 3, null));
-            taskValue.setText(String.format(java.util.Locale.US,
-                    "%.0f mm de diâmetro, %.0f HU", iq.taskRadiusMm * 2, iq.taskContrastHU));
-        } else {
-            cardDPrime.set("-"); cardAuc.set("-"); taskValue.setText("6 mm de diâmetro, 6 HU");
-        }
+    private void displayCnr(AcrQcAnalyser.AcrQcResult qc, String okStatus) {
+        if (qc == null) { cnrArea.setText(""); return; }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Fatia analisada: ").append(qc.lowContrastSlice > 0 ? qc.lowContrastSlice : "-").append('\n');
+        sb.append("Sinal (massa): ").append(measure(qc.lcSignal)).append('\n');
+        sb.append("Fundo: ").append(measure(qc.lcBackground)).append('\n');
+        sb.append("CNR: ").append(Double.isNaN(qc.cnr) ? "N/A"
+                : String.format(java.util.Locale.US, "%.2f", qc.cnr)).append('\n');
+        cnrArea.setText(sb.toString());
         setStatus(okStatus, UiKit.OK);
     }
 
     private static String measure(AcrQcAnalyser.Measure m) {
-        if (m == null || !m.valid) return "-";
-        return String.format(java.util.Locale.US, "%.2f ± %.2f HU", m.mean, m.sd);
+        if (m == null || !m.valid) return "N/A";
+        return String.format(java.util.Locale.US, "%.2f HU  (SD %.2f)", m.mean, m.sd);
     }
 
     private void setStatus(String text, Color color) {

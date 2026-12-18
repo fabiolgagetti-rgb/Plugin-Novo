@@ -20,10 +20,8 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JTable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
-import javax.swing.table.DefaultTableModel;
 
 import ij.ImagePlus;
 
@@ -39,7 +37,7 @@ public class AcrQcPanel {
             lblRotTime, lblPitch;
     private static JLabel statusLabel, roiCountLabel, geometryLabel;
     private static UiKit.Card cardThickness, cardDistance, cardNoise, cardCnr, cardDPrime, cardAuc;
-    private static DefaultTableModel structuresModel;
+    private static javax.swing.JTextArea excelArea;
     private static JButton analyzeBtn, refreshBtn, copyBtn, showRoisBtn;
     private static String lastExcelLine = "";
 
@@ -55,7 +53,7 @@ public class AcrQcPanel {
         content.setBackground(UiKit.BG);
         content.add(buildSummary());
         content.add(Box.createVerticalStrut(8));
-        content.add(buildStructures());
+        content.add(buildExcelSection());
         content.add(Box.createVerticalGlue());
 
         root.add(content, BorderLayout.CENTER);
@@ -168,18 +166,15 @@ public class AcrQcPanel {
     // Tabela de estruturas (para copiar ao Excel)
     // ------------------------------------------------------------------
 
-    private static JPanel buildStructures() {
-        JPanel section = UiKit.section("Estruturas e resultados (número de CT e uniformidade)");
-        structuresModel = new DefaultTableModel(
-                new String[]{"Estrutura", "Média (HU)", "SD (HU)", "Fatia"}, 0) {
-            private static final long serialVersionUID = 1L;
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
-        JTable table = new JTable(structuresModel);
-        table.setRowHeight(21);
-        table.getTableHeader().setReorderingAllowed(false);
-        table.setPreferredScrollableViewportSize(new Dimension(840, 320));
-        section.add(new JScrollPane(table), BorderLayout.CENTER);
+    private static JPanel buildExcelSection() {
+        JPanel section = UiKit.section("Linha para o relatório (copiar e colar no Excel)");
+        excelArea = new javax.swing.JTextArea(4, 60);
+        excelArea.setEditable(false);
+        excelArea.setLineWrap(true);
+        excelArea.setWrapStyleWord(false);
+        excelArea.setFont(new java.awt.Font("Monospaced", java.awt.Font.PLAIN, 12));
+        excelArea.setBackground(Color.WHITE);
+        section.add(new JScrollPane(excelArea), BorderLayout.CENTER);
         return section;
     }
 
@@ -317,10 +312,22 @@ public class AcrQcPanel {
         if (iq == null || !iq.ok) return;
         if (iq.ttf != null && iq.ttf.ttfs != null && !iq.ttf.ttfs.isEmpty()) {
             TtfPanel.publishExternalResult(iq.ttf, iq.cal);
+            // Pre-preenche as fatias usadas na aba TTF.
+            if (iq.ttfSliceList != null && !iq.ttfSliceList.isEmpty()) {
+                java.util.List<Integer> s = new java.util.ArrayList<>(iq.ttfSliceList);
+                java.util.Collections.sort(s);
+                TtfPanel.setSliceRange(s.get(0), s.get(s.size() - 1));
+            }
         }
         if (iq.npsData != null && iq.npsFreq != null) {
             NPSpanel.publishExternalResult(iq.npsFreq, iq.npsData, iq.nps2D,
                     iq.npsVariance, iq.npsIntegrated, iq.npsPeakFreq, iq.npsMeanFreq);
+            // Pre-preenche fatias, ROIs e raio (em px) na aba de Ruido.
+            double px = (iq.cal != null && iq.cal.pixelWidth > 0) ? iq.cal.pixelWidth : 0.5;
+            int roiSizePx = (int) Math.round(iq.npsRoiSizeMm / px);
+            if (roiSizePx % 2 != 0) roiSizePx++;
+            double distRadiusPx = iq.npsDistributionRadiusMm / px;
+            NPSpanel.setParams(iq.npsSliceList, roiSizePx, iq.npsNumRois, distRadiusPx);
         }
         if (!Double.isNaN(iq.dPrime)) {
             DetectabilityIndexPanel.publishExternalResult(
@@ -346,28 +353,7 @@ public class AcrQcPanel {
         cardDPrime.set(iq != null ? UiKit.fmt(iq.dPrime, 3, null) : "-");
         cardAuc.set(iq != null ? UiKit.fmt(iq.auc, 3, null) : "-");
 
-        addRow(r.water, r.ctSlice);
-        addRow(r.bone, r.ctSlice);
-        addRow(r.airIn, r.ctSlice);
-        addRow(r.airOut, r.ctSlice);
-        addRow(r.poly, r.ctSlice);
-        addRow(r.acrylic, r.ctSlice);
-        addRow(r.uCenter, r.uniformitySlice);
-        addRow(r.uTop, r.uniformitySlice);
-        addRow(r.uRight, r.uniformitySlice);
-        addRow(r.uBottom, r.uniformitySlice);
-        addRow(r.uLeft, r.uniformitySlice);
-        addRow(r.lcSignal, r.lowContrastSlice);
-        addRow(r.lcBackground, r.lowContrastSlice);
-    }
-
-    private static void addRow(AcrQcAnalyser.Measure m, int slice) {
-        if (m == null) return;
-        structuresModel.addRow(new Object[]{
-                m.label,
-                m.valid ? String.format(Locale.US, "%.2f", m.mean) : "N/A",
-                m.valid ? String.format(Locale.US, "%.2f", m.sd) : "N/A",
-                slice > 0 ? slice : "-"});
+        if (excelArea != null) excelArea.setText(r.excelLine == null ? "" : r.excelLine);
     }
 
     private static double mean(double a, double b) {
@@ -376,7 +362,7 @@ public class AcrQcPanel {
     }
 
     private static void resetResults() {
-        if (structuresModel != null) structuresModel.setRowCount(0);
+        if (excelArea != null) excelArea.setText("");
         if (geometryLabel != null) geometryLabel.setText("Fatias analisadas: -");
         for (UiKit.Card c : new UiKit.Card[]{cardThickness, cardDistance, cardNoise,
                 cardCnr, cardDPrime, cardAuc}) if (c != null) c.set("-");
