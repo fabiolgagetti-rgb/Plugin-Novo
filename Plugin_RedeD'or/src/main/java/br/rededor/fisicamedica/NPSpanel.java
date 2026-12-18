@@ -52,6 +52,7 @@ public class NPSpanel {
     private static JTextField integratedField;
     private static JTextField peakFreqField;
     private static JTextField meanFreqField;
+    private static JLabel resultLabel;
 
     private static double[][] lastNPS2D;         
     private static double[] lastRadialFreq;      
@@ -67,30 +68,35 @@ public class NPSpanel {
         gbc.fill = GridBagConstraints.BOTH;
 
         JPanel params = new JPanel(new GridBagLayout());
-        params.setBorder(BorderFactory.createTitledBorder("NPS Parameters"));
+        params.setBorder(BorderFactory.createTitledBorder("Parâmetros do NPS"));
 
         int row = 0;
 
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("Fatias:"), gbc);
+        params.add(new JLabel("Fatia inicial:"), gbc);
+        startSliceField = new JTextField("1", 4);
+        gbc.gridx = 1; gbc.gridy = row; gbc.gridwidth = 1;
+        params.add(startSliceField, gbc);
+
+        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 1;
+        params.add(new JLabel("Fatia final:"), gbc);
+        endSliceField = new JTextField("1", 4);
+        gbc.gridx = 3; gbc.gridy = row; gbc.gridwidth = 1;
+        params.add(endSliceField, gbc);
+        // Campo interno (nao exibido) mantido por compatibilidade.
         slicesField = new JTextField("1", 10);
-        gbc.gridx = 1; gbc.gridy = row; gbc.gridwidth = 3;
-        params.add(slicesField, gbc);
-        // Campos internos de start/end (nao exibidos) para compatibilidade com o calculo.
-        startSliceField = new JTextField("1", 3);
-        endSliceField = new JTextField("1", 3);
         row++;
         
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(new JLabel("ROIs positioning:"), gbc);
+        params.add(new JLabel("Posicionamento das ROIs:"), gbc);
         
-        positioningCombo = new JComboBox<>(new String[]{"Automatic", "Manual"});
+        positioningCombo = new JComboBox<>(new String[]{"Automático", "Manual"});
         gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 2;
         params.add(positioningCombo, gbc);
         row++;
 
-        btnAddRoi = new JButton("Add Current ROI");
-        btnClearRois = new JButton("Clear all");
+        btnAddRoi = new JButton("Adicionar ROI atual");
+        btnClearRois = new JButton("Limpar todas");
         lblRoiCount = new JLabel("ROIs: 0");
         
         btnAddRoi.setEnabled(false);
@@ -105,26 +111,26 @@ public class NPSpanel {
         row++; 
 
         gbc.gridx = 0; gbc.gridy = row;
-        params.add(new JLabel("ROI size (px):"), gbc);
+        params.add(new JLabel("Tamanho da ROI (px):"), gbc);
         recordPixelSizeField = new JTextField("64", 6);
         gbc.gridx = 1; gbc.gridy = row;
         params.add(recordPixelSizeField, gbc);
 
         gbc.gridx = 2; gbc.gridy = row;
-        params.add(new JLabel("N. ROIs:"), gbc);
+        params.add(new JLabel("N. de ROIs:"), gbc);
         recordNumberField = new JTextField("12", 6);
         gbc.gridx = 3; gbc.gridy = row;
         params.add(recordNumberField, gbc);
         row++;
         
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(new JLabel("Distribution Radius (px):"), gbc);
+        params.add(new JLabel("Raio de distribuição (px):"), gbc);
         recordRadiusField = new JTextField("64", 6);
         gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 2;
         params.add(recordRadiusField, gbc);
         row++;
 
-        detrendCheck = new JCheckBox("Detrend ROIs with 2nd order polynomial fit", true);
+        detrendCheck = new JCheckBox("Remover tendência das ROIs (ajuste polinomial de 2ª ordem)", true);
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
         params.add(detrendCheck, gbc);
         row++;
@@ -138,7 +144,7 @@ public class NPSpanel {
         params.add(Box.createVerticalGlue(), gbc);
 
         positioningCombo.addActionListener(e -> {
-            boolean isManual = positioningCombo.getSelectedItem().equals("Manual");
+            boolean isManual = "Manual".equals(positioningCombo.getSelectedItem());
             toggleManualControls(isManual);
         });
 
@@ -154,7 +160,7 @@ public class NPSpanel {
                 return;
             }
             userRois.add((Roi) roi.clone());
-            lblRoiCount.setText("Manual ROIs: " + userRois.size());
+            lblRoiCount.setText("ROIs: " + userRois.size());
             
             RoiManager rm = RoiManager.getInstance();
             if (rm == null) rm = new RoiManager();
@@ -169,52 +175,35 @@ public class NPSpanel {
         });
 
         JPanel results = new JPanel(new GridBagLayout());
-        results.setBorder(BorderFactory.createTitledBorder("Results"));
+        results.setBorder(BorderFactory.createTitledBorder("Resultados"));
 
         int rrow = 0;
         gbc = new GridBagConstraints();
         gbc.insets = new Insets(4, 6, 4, 6); 
         gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.WEST;
 
-        gbc.gridx = 0; gbc.gridy = rrow;
-        results.add(new JLabel("Variance:"), gbc);
+        resultLabel = new JLabel("Fatias: -   |   Variância: -   |   NPS integrada: -"
+                + "   |   Freq. de pico: -   |   Freq. média: -");
+        resultLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 13));
+        gbc.gridx = 0; gbc.gridy = rrow; gbc.gridwidth = 2; gbc.weightx = 1.0;
+        results.add(resultLabel, gbc);
+        rrow++;
+
+        // Campos de resultado mantidos (ocultos) por compatibilidade com publishExternalResult.
         varianceField = new JTextField("-", 5);
-        varianceField.setEditable(false);
-        gbc.gridx = 1; gbc.gridy = rrow;
-        results.add(varianceField, gbc);
-        rrow++;
-
-        gbc.gridx = 0; gbc.gridy = rrow;
-        results.add(new JLabel("Integrated NPS:"), gbc);
         integratedField = new JTextField("-", 5);
-        integratedField.setEditable(false);
-        gbc.gridx = 1; gbc.gridy = rrow;
-        results.add(integratedField, gbc);
-        rrow++;
-        
-        gbc.gridx = 0; gbc.gridy = rrow;
-        results.add(new JLabel("Peak Freq (cy/mm):"), gbc);
         peakFreqField = new JTextField("-", 5);
-        peakFreqField.setEditable(false);
-        gbc.gridx = 1; gbc.gridy = rrow;
-        results.add(peakFreqField, gbc);
-        rrow++;
-        
-        gbc.gridx = 0; gbc.gridy = rrow;
-        results.add(new JLabel("Mean Freq (cy/mm):"), gbc);
         meanFreqField = new JTextField("-", 5);
-        meanFreqField.setEditable(false);
-        gbc.gridx = 1; gbc.gridy = rrow;
-        results.add(meanFreqField, gbc);
-        rrow++;
 
-        JButton show2DBtn = new JButton("Show 2D NPS");
-        JButton showDataBtn = new JButton("Show 1D NPS Table");
+        JButton show2DBtn = new JButton("Visualizar NPS 2D");
+        JButton showDataBtn = new JButton("Tabela NPS 1D");
         
-        gbc.gridx = 0; gbc.gridy = rrow; gbc.gridwidth = 1;
+        gbc.gridwidth = 1; gbc.weightx = 0;
+        gbc.gridx = 0; gbc.gridy = rrow;
         results.add(show2DBtn, gbc);
         
-        gbc.gridx = 1; gbc.gridy = rrow; gbc.gridwidth = 1;
+        gbc.gridx = 1; gbc.gridy = rrow;
         results.add(showDataBtn, gbc);
         rrow++;
 
@@ -261,6 +250,17 @@ public class NPSpanel {
         return root;
     }
 
+    private static void updateResultLabel(String slices, double variance, double integrated,
+                                          double peakFreq, double meanFreq) {
+        if (resultLabel == null) return;
+        resultLabel.setText(String.format(java.util.Locale.US,
+                "Fatias: %s   |   Variância: %s   |   NPS integrada: %s"
+                        + "   |   Freq. de pico: %s cy/mm   |   Freq. média: %s cy/mm",
+                slices == null || slices.isEmpty() ? "-" : slices,
+                DF.format(variance), DF.format(integrated),
+                DF.format(peakFreq), DF.format(meanFreq)));
+    }
+
     private static void toggleManualControls(boolean isManual) {
         btnAddRoi.setEnabled(isManual);
         btnClearRois.setEnabled(isManual);
@@ -281,18 +281,16 @@ public class NPSpanel {
             }
 
             int total = sd.getFiles().size();
-            int[] range = parseSliceRange(slicesField.getText().trim());
-            int start = range[0];
-            int end = range[1];
-            startSliceField.setText(String.valueOf(start));
-            endSliceField.setText(String.valueOf(end));
+            int start = Integer.parseInt(startSliceField.getText().trim());
+            int end = Integer.parseInt(endSliceField.getText().trim());
+            if (end < start) { int t = end; end = start; start = t; }
 
             if (start < 1 || end > total || start > end) {
-                JOptionPane.showMessageDialog(null, "Intervalo de fatias invalido.");
+                JOptionPane.showMessageDialog(null, "Intervalo de fatias inválido.");
                 return;
             }
 
-            boolean isAutoMode = positioningCombo.getSelectedItem().equals("Automatic");
+            boolean isAutoMode = "Automático".equals(positioningCombo.getSelectedItem());
             int padSize = 0;
 
             if (isAutoMode) {
@@ -432,9 +430,10 @@ public class NPSpanel {
             integratedField.setText(DF.format(integratedNPS));
             peakFreqField.setText(DF.format(freqPico));
             meanFreqField.setText(DF.format(meanFreq));
+            updateResultLabel(start + "-" + end, varianceMean, integratedNPS, freqPico, meanFreq);
 
         } catch (NumberFormatException ex) {
-            IJ.error("Invalid parameters.");
+            IJ.error("Parâmetros inválidos.");
         } catch (Exception ex) {
             IJ.handleException(ex);
         }
@@ -518,29 +517,17 @@ public class NPSpanel {
         return frequenciaDePico;
     }
 
-    /** Converte "14-19" ou "14" num intervalo [start, end]. */
-    private static int[] parseSliceRange(String text) {
-        if (text == null || text.trim().isEmpty()) return new int[]{1, 1};
-        text = text.trim();
-        if (text.contains("-")) {
-            String[] p = text.split("-");
-            int a = Integer.parseInt(p[0].trim());
-            int b = Integer.parseInt(p[1].trim());
-            return new int[]{Math.min(a, b), Math.max(a, b)};
-        }
-        int v = Integer.parseInt(text);
-        return new int[]{v, v};
-    }
-
     /**
      * Pre-preenche os parametros no campo do topo quando a analise vem da aba
      * CQ ACR (fatias, tamanho/numero de ROIs e raio de distribuicao em px).
      */
     public static void setParams(List<Integer> slices, int roiSizePx, int numRois, double distRadiusPx) {
-        if (slicesField != null && slices != null && !slices.isEmpty()) {
+        if (slices != null && !slices.isEmpty()) {
             List<Integer> s = new ArrayList<>(slices);
             java.util.Collections.sort(s);
-            slicesField.setText(s.get(0) + "-" + s.get(s.size() - 1));
+            if (startSliceField != null) startSliceField.setText(String.valueOf(s.get(0)));
+            if (endSliceField != null) endSliceField.setText(String.valueOf(s.get(s.size() - 1)));
+            if (slicesField != null) slicesField.setText(s.get(0) + "-" + s.get(s.size() - 1));
         }
         if (recordPixelSizeField != null && roiSizePx > 0) recordPixelSizeField.setText(String.valueOf(roiSizePx));
         if (recordNumberField != null && numRois > 0) recordNumberField.setText(String.valueOf(numRois));
@@ -581,5 +568,8 @@ public class NPSpanel {
         if (integratedField != null) integratedField.setText(DF.format(integratedNPS));
         if (peakFreqField != null)   peakFreqField.setText(DF.format(peakFreq));
         if (meanFreqField != null)   meanFreqField.setText(DF.format(meanFreq));
+        String slices = (startSliceField != null && endSliceField != null)
+                ? startSliceField.getText().trim() + "-" + endSliceField.getText().trim() : "-";
+        updateResultLabel(slices, variance, integratedNPS, peakFreq, meanFreq);
     }
 }

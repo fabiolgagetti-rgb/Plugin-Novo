@@ -36,7 +36,7 @@ public class AcrQcPanel {
     private static JLabel lblPatient, lblProtocol, lblKernel, lblThickness, lblKvp, lblMa,
             lblRotTime, lblPitch;
     private static JLabel statusLabel, roiCountLabel, geometryLabel;
-    private static UiKit.Card cardThickness, cardDistance, cardNoise, cardCnr, cardDPrime, cardAuc;
+    private static JLabel resThickness, resDistance, resNoise, resCnr, resDPrime, resAuc;
     private static javax.swing.JTextArea excelArea;
     private static JButton analyzeBtn, refreshBtn, copyBtn, showRoisBtn;
     private static String lastExcelLine = "";
@@ -143,23 +143,38 @@ public class AcrQcPanel {
     // ------------------------------------------------------------------
 
     private static JPanel buildSummary() {
-        JPanel section = UiKit.section("Resultados gerais");
-        UiKit.constrainHeight(section, 200);
+        JPanel section = UiKit.section("Resultados gerais (conformidade ANVISA IN nº 93/2021)");
         geometryLabel = UiKit.muted("Fatias analisadas: -");
-        cardThickness = new UiKit.Card("Espessura medida");
-        cardDistance = new UiKit.Card("Distância dos pinos");
-        cardNoise = new UiKit.Card("Ruído central");
-        cardCnr = new UiKit.Card("CNR");
-        cardDPrime = new UiKit.Card("Índice d′");
-        cardAuc = new UiKit.Card("AUC");
-        JPanel cards = UiKit.cardGrid(2, 3, cardThickness, cardDistance, cardNoise,
-                cardCnr, cardDPrime, cardAuc);
+
+        resThickness = resultLine();
+        resDistance = resultLine();
+        resNoise = resultLine();
+        resCnr = resultLine();
+        resDPrime = resultLine();
+        resAuc = resultLine();
+
+        JPanel lines = new JPanel();
+        lines.setLayout(new BoxLayout(lines, BoxLayout.Y_AXIS));
+        lines.setBackground(UiKit.BG);
+        for (JLabel l : new JLabel[]{resThickness, resDistance, resNoise, resCnr, resDPrime, resAuc}) {
+            l.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+            lines.add(l);
+            lines.add(Box.createVerticalStrut(3));
+        }
+
         JPanel wrap = new JPanel(new BorderLayout(0, 6));
         wrap.setBackground(UiKit.BG);
         wrap.add(geometryLabel, BorderLayout.NORTH);
-        wrap.add(cards, BorderLayout.CENTER);
+        wrap.add(lines, BorderLayout.CENTER);
         section.add(wrap, BorderLayout.CENTER);
         return section;
+    }
+
+    private static JLabel resultLine() {
+        JLabel l = new JLabel("-");
+        l.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 13));
+        l.setForeground(UiKit.TEXT);
+        return l;
     }
 
     // ------------------------------------------------------------------
@@ -346,26 +361,74 @@ public class AcrQcPanel {
                 r.phantomStart, r.phantomEnd, r.ctSlice, r.uniformitySlice,
                 r.lowContrastSlice, r.pinSlice));
 
-        cardThickness.set(UiKit.fmt(mean(r.sliceThicknessTop, r.sliceThicknessBottom), 2, "mm"));
-        cardDistance.set(UiKit.fmt(r.pinDistance, 2, "mm"));
-        cardNoise.set(UiKit.fmt(r.noise, 2, "HU"));
-        cardCnr.set(UiKit.fmt(r.cnr, 2, null));
-        cardDPrime.set(iq != null ? UiKit.fmt(iq.dPrime, 3, null) : "-");
-        cardAuc.set(iq != null ? UiKit.fmt(iq.auc, 3, null) : "-");
+        // Espessura de corte: tolerância IN 93 vs. nominal (DICOM).
+        double thk = mean(r.sliceThicknessTop, r.sliceThicknessBottom);
+        AcrTolerances.Status stThk = AcrTolerances.evalSliceThickness(thk, r.sliceThicknessDicom);
+        setLine(resThickness, "Espessura de corte",
+                UiKit.fmt(thk, 2, "mm"),
+                "nominal " + UiKit.fmt(r.sliceThicknessDicom, 2, "mm")
+                        + ", tol. " + AcrTolerances.sliceThicknessToleranceText(r.sliceThicknessDicom),
+                stThk);
+
+        // Distância dos pinos: sem limite normativo específico na IN 93.
+        setLine(resDistance, "Distância dos pinos",
+                UiKit.fmt(r.pinDistance, 2, "mm"), "referência ~50 mm",
+                AcrTolerances.Status.SEM_LIMITE);
+
+        // Ruído central: sem limite único (depende do protocolo).
+        setLine(resNoise, "Ruído central (SD)",
+                UiKit.fmt(r.noise, 2, "HU"), "depende do protocolo",
+                AcrTolerances.Status.SEM_LIMITE);
+
+        // CNR: sem limite obrigatório na IN 93 (ACR recomenda > 1 para adulto).
+        setLine(resCnr, "CNR",
+                UiKit.fmt(r.cnr, 2, null), "sem limite (ref. ACR > 1)",
+                AcrTolerances.Status.SEM_LIMITE);
+
+        // d' e AUC: índices de desempenho, sem limite normativo na IN 93.
+        setLine(resDPrime, "Índice de detectabilidade d'",
+                iq != null ? UiKit.fmt(iq.dPrime, 3, null) : "-", "sem limite",
+                AcrTolerances.Status.SEM_LIMITE);
+        setLine(resAuc, "AUC",
+                iq != null ? UiKit.fmt(iq.auc, 3, null) : "-", "sem limite",
+                AcrTolerances.Status.SEM_LIMITE);
 
         if (excelArea != null) excelArea.setText(r.excelLine == null ? "" : r.excelLine);
     }
 
+    /** Preenche uma linha "rótulo: valor | (tolerância) | status" com cor de conformidade. */
+    private static void setLine(JLabel label, String name, String value, String tol,
+                                AcrTolerances.Status st) {
+        if (label == null) return;
+        label.setText(String.format(
+                "<html><b>%s:</b> %s &nbsp;<font color='#787E88'>(%s)</font> &nbsp;&ndash;&nbsp; <b>%s</b></html>",
+                name, value, tol, st.label));
+        label.setForeground(statusColor(st));
+    }
+
+    private static java.awt.Color statusColor(AcrTolerances.Status st) {
+        switch (st) {
+            case CONFORME: return UiKit.OK;
+            case NAO_CONFORME: return UiKit.ERR;
+            default: return UiKit.TEXT;
+        }
+    }
+
     private static double mean(double a, double b) {
-        if (Double.isNaN(a) || Double.isNaN(b)) return Double.NaN;
+        boolean na = Double.isNaN(a), nb = Double.isNaN(b);
+        if (na && nb) return Double.NaN;
+        if (na) return b;
+        if (nb) return a;
         return (a + b) / 2.0;
     }
 
     private static void resetResults() {
         if (excelArea != null) excelArea.setText("");
         if (geometryLabel != null) geometryLabel.setText("Fatias analisadas: -");
-        for (UiKit.Card c : new UiKit.Card[]{cardThickness, cardDistance, cardNoise,
-                cardCnr, cardDPrime, cardAuc}) if (c != null) c.set("-");
+        for (JLabel l : new JLabel[]{resThickness, resDistance, resNoise,
+                resCnr, resDPrime, resAuc}) if (l != null) {
+            l.setText("-"); l.setForeground(UiKit.MUTED);
+        }
         lastExcelLine = "";
         if (copyBtn != null) copyBtn.setEnabled(false);
     }

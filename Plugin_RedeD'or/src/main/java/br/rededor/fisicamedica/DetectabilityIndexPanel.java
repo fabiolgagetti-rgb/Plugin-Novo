@@ -48,6 +48,7 @@ public class DetectabilityIndexPanel {
     
     private static JTextField dPrimeResultField;
     private static JTextField AucResultField;
+    private static JLabel dPrimeResultLabel;
     
     private static JButton btnShowImages;
     private static JButton btnGeneratePhantom;
@@ -71,7 +72,7 @@ public class DetectabilityIndexPanel {
         gbc.fill = GridBagConstraints.HORIZONTAL;
 
         JPanel params = new JPanel(new GridBagLayout());
-        params.setBorder(BorderFactory.createTitledBorder("d' Parameters"));
+        params.setBorder(BorderFactory.createTitledBorder("Parâmetros do d' (função-tarefa + filtro visual)"));
         GridBagConstraints pGBC = new GridBagConstraints();
         pGBC.insets = new Insets(5, 5, 5, 5);
         pGBC.fill = GridBagConstraints.HORIZONTAL;
@@ -79,89 +80,78 @@ public class DetectabilityIndexPanel {
         int row = 0;
 
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Target Insert:"), pGBC);
+        params.add(new JLabel("Inserto-alvo:"), pGBC);
         
         TaskSelector = new JComboBox<>();
         pGBC.gridx = 1; pGBC.gridy = row++;
         params.add(TaskSelector, pGBC);
 
-        JButton calcBtn = new JButton("Calculate d'");
+        JButton calcBtn = new JButton("Calcular d'");
         pGBC.gridx = 0; pGBC.gridy = row++; pGBC.gridwidth = 2;
         params.add(calcBtn, pGBC);
 
         pGBC.gridwidth = 1;
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Task Contrast (HU):"), pGBC);
+        params.add(new JLabel("Contraste da tarefa (HU):"), pGBC);
         taskContrastField = new JTextField("7", 8);
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(taskContrastField, pGBC);
         row++;
         
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Task Radius (mm):"), pGBC);
+        params.add(new JLabel("Raio da tarefa (mm):"), pGBC);
         taskRadiusField = new JTextField("6", 8);
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(taskRadiusField, pGBC);
         row++;
         
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Viewing Distance (mm):"), pGBC);
+        params.add(new JLabel("Distância de visualização (mm):"), pGBC);
         viewDistanceField = new JTextField("500", 8);
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(viewDistanceField, pGBC);
         row++;
         
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Display Size (mm):"), pGBC);
+        params.add(new JLabel("Tamanho do monitor (mm):"), pGBC);
         displaySizeField = new JTextField("305", 8);
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(displaySizeField, pGBC);
         row++;
 
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Display FOV (mm):"), pGBC);
+        params.add(new JLabel("FOV exibido (mm):"), pGBC);
         fovField = new JTextField("250", 8);
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(fovField, pGBC);
         row++;
         
-        // --- NOVO BOTÃO PARA O FLUXO AUTOMÁTICO ---
-        btnAutoAcr = new JButton("Auto ACR (Full Pipeline)");
-        pGBC.gridx = 0; pGBC.gridy = row++; pGBC.gridwidth = 2;
-        params.add(btnAutoAcr, pGBC);
-        
-     // --- NOVO BOTÃO DE BATCH ---
-        JButton btnBatchAcr = new JButton("Batch ACR Optimization");
-        pGBC.gridx = 0; pGBC.gridy = row++; pGBC.gridwidth = 2;
-        params.add(btnBatchAcr, pGBC);
-        
-        // ... mais para baixo, na seção de ActionListeners ...
-        btnBatchAcr.addActionListener(e -> runBatchAcrRoutine());
-        
+        // Botões "Auto ACR (Full Pipeline)" e "Batch ACR Optimization" removidos
+        // da interface (o código das rotinas permanece nas classes auxiliares).
+
         updateDataSources();        
         
         JPanel results = new JPanel(new GridBagLayout());
-        results.setBorder(BorderFactory.createTitledBorder("Result"));
+        results.setBorder(BorderFactory.createTitledBorder("Resultado do d'"));
         GridBagConstraints rGBC = new GridBagConstraints();
         rGBC.insets = new Insets(5, 5, 5, 5);
-        
-        rGBC.gridx = 0; rGBC.gridy = 0;
-        results.add(new JLabel("Detectability Index (d'):"), rGBC);
+        rGBC.anchor = GridBagConstraints.WEST;
+        rGBC.fill = GridBagConstraints.HORIZONTAL;
+
+        dPrimeResultLabel = new JLabel("Índice de detectabilidade d': -   |   AUC: -");
+        dPrimeResultLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 13));
+        rGBC.gridx = 0; rGBC.gridy = 0; rGBC.gridwidth = 2; rGBC.weightx = 1.0;
+        results.add(dPrimeResultLabel, rGBC);
+
+        // Campos mantidos (ocultos) por compatibilidade com publishExternalResult.
         dPrimeResultField = new JTextField("-", 12);
         dPrimeResultField.setEditable(false);
-        rGBC.gridx = 1; rGBC.gridy = 0;
-        results.add(dPrimeResultField, rGBC);
-        
-        rGBC.gridx = 0; rGBC.gridy = 1;
-        results.add(new JLabel("AUC:"), rGBC);
         AucResultField = new JTextField("-", 12);
         AucResultField.setEditable(false);
-        rGBC.gridx = 1; rGBC.gridy = 1;
-        results.add(AucResultField, rGBC);
 
-        btnShowImages = new JButton("Show Detectability Task");
+        btnShowImages = new JButton("Visualizar tarefa de detectabilidade");
         btnShowImages.setEnabled(false); 
-        rGBC.gridx = 0; rGBC.gridy = 2; rGBC.gridwidth = 2;
+        rGBC.gridx = 0; rGBC.gridy = 1; rGBC.gridwidth = 2; rGBC.weightx = 0;
         rGBC.fill = GridBagConstraints.HORIZONTAL;
         results.add(btnShowImages, rGBC);
 
@@ -190,10 +180,7 @@ public class DetectabilityIndexPanel {
         });
 
         calcBtn.addActionListener(e -> calculate(root));
-        
-        // --- AÇÃO DO NOVO BOTÃO ACR ---
-        btnAutoAcr.addActionListener(e -> runAutoAcrRoutine());
-        
+
         btnShowImages.addActionListener(e -> {
             if (lastNps2D != null && lastTtfFreq != null && lastTtfData != null) {
                Calibration realCal = TtfPanel.getLastCal();
@@ -276,6 +263,7 @@ public class DetectabilityIndexPanel {
 
             dPrimeResultField.setText(DF.format(res.dPrime));
             AucResultField.setText(DF.format(res.auc));
+            setResultLabel(res.dPrime, res.auc);
             
             taskRadiusField.setText(String.valueOf(tRad));
             taskContrastField.setText(String.valueOf(tCont));
@@ -299,7 +287,7 @@ public class DetectabilityIndexPanel {
         
         DefaultComboBoxModel<String> newModel = new DefaultComboBoxModel<>();
         for (Integer id : insertIDs) {
-            newModel.addElement("TTF Task " + (id + 1));
+            newModel.addElement(TtfPanel.materialName(id) + " (#" + (id + 1) + ")");
         }
         TaskSelector.setModel(newModel);
         
@@ -308,6 +296,14 @@ public class DetectabilityIndexPanel {
         }
     }
     
+    private static void setResultLabel(double dPrime, double auc) {
+        if (dPrimeResultLabel == null) return;
+        dPrimeResultLabel.setText(String.format(java.util.Locale.US,
+                "Índice de detectabilidade d': %s   |   AUC: %s",
+                Double.isNaN(dPrime) ? "-" : DF.format(dPrime),
+                Double.isNaN(auc) ? "-" : DF.format(auc)));
+    }
+
     private static void calculate(JPanel parent) {
         btnShowImages.setEnabled(false);
         btnGeneratePhantom.setEnabled(false);
@@ -330,7 +326,11 @@ public class DetectabilityIndexPanel {
                 return;
             }
 
-            int selectedID = Integer.parseInt(selectedStr.replace("TTF Task ", "")) - 1;
+            // O rótulo é "Material (#N)"; extrai N e recupera o ID (N-1).
+            int hashIdx = selectedStr.lastIndexOf('#');
+            int closeIdx = selectedStr.lastIndexOf(')');
+            int selectedID = Integer.parseInt(
+                    selectedStr.substring(hashIdx + 1, closeIdx).trim()) - 1;
 
             if (!ttfRes.ttfs.containsKey(selectedID)) {
                  JOptionPane.showMessageDialog(parent, "No valid TTF data for this insert.", "Erro", JOptionPane.ERROR_MESSAGE);
@@ -366,6 +366,7 @@ public class DetectabilityIndexPanel {
             dPrimeResultField.setText(DF.format(dPrime));
             double auc = 0.5 + 0.5 * Erf.erf(dPrime / 2.0);
             AucResultField.setText(DF.format(auc));
+            setResultLabel(dPrime, auc);
 
             lastNps2D = nps2D;
             lastNpsFreq = npsFreq;
@@ -939,6 +940,7 @@ public class DetectabilityIndexPanel {
                                              double[] npsFreq, double[] npsData, double[][] nps2D) {
         if (dPrimeResultField != null) dPrimeResultField.setText(DF.format(dPrime));
         if (AucResultField != null)    AucResultField.setText(DF.format(auc));
+        setResultLabel(dPrime, auc);
         if (taskRadiusField != null)   taskRadiusField.setText(String.valueOf(taskRadius));
         if (taskContrastField != null) taskContrastField.setText(String.valueOf(taskContrast));
 
