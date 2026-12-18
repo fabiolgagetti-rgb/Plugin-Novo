@@ -164,11 +164,11 @@ public class DetectabilityIndexPanel {
         rGBC.gridx = 0; rGBC.gridy = 2; rGBC.gridwidth = 2;
         rGBC.fill = GridBagConstraints.HORIZONTAL;
         results.add(btnShowImages, rGBC);
-        
+
+        // Botao "Generate Virtual Anthropomorphic Phantom" removido da interface
+        // (o codigo de geracao/analise permanece em gerarPhantomVirtual).
         btnGeneratePhantom = new JButton("Generate Virtual Anthropomorphic Phantom");
-        btnGeneratePhantom.setEnabled(false); 
-        rGBC.gridy = 3; 
-        results.add(btnGeneratePhantom, rGBC);
+        btnGeneratePhantom.setEnabled(false);
 
         gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 1;
         params.setPreferredSize(new Dimension(350, 320));

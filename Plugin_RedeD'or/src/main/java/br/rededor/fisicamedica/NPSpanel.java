@@ -35,6 +35,7 @@ import ij.process.ImageStatistics;
 
 public class NPSpanel {
 
+    private static JTextField slicesField;
     private static JTextField startSliceField;
     private static JTextField endSliceField;
     private static JTextField recordPixelSizeField;
@@ -69,22 +70,15 @@ public class NPSpanel {
         params.setBorder(BorderFactory.createTitledBorder("NPS Parameters"));
 
         int row = 0;
-        
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("Slice selection:"), gbc);
-        row++;
 
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("Start slice:"), gbc);
+        params.add(new JLabel("Fatias:"), gbc);
+        slicesField = new JTextField("1", 10);
+        gbc.gridx = 1; gbc.gridy = row; gbc.gridwidth = 3;
+        params.add(slicesField, gbc);
+        // Campos internos de start/end (nao exibidos) para compatibilidade com o calculo.
         startSliceField = new JTextField("1", 3);
-        gbc.gridx = 1; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(startSliceField, gbc);
-
-        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("End slice:"), gbc);
         endSliceField = new JTextField("1", 3);
-        gbc.gridx = 3; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(endSliceField, gbc);
         row++;
         
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
@@ -135,7 +129,7 @@ public class NPSpanel {
         params.add(detrendCheck, gbc);
         row++;
 
-        JButton calcBtn = new JButton("Calculate NPS");
+        JButton calcBtn = new JButton("Analisar");
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
         params.add(calcBtn, gbc);
         row++;
@@ -287,11 +281,14 @@ public class NPSpanel {
             }
 
             int total = sd.getFiles().size();
-            int start = Integer.parseInt(startSliceField.getText().trim());
-            int end   = Integer.parseInt(endSliceField.getText().trim());
-            
+            int[] range = parseSliceRange(slicesField.getText().trim());
+            int start = range[0];
+            int end = range[1];
+            startSliceField.setText(String.valueOf(start));
+            endSliceField.setText(String.valueOf(end));
+
             if (start < 1 || end > total || start > end) {
-                JOptionPane.showMessageDialog(null, "Invalid slice range.");
+                JOptionPane.showMessageDialog(null, "Intervalo de fatias invalido.");
                 return;
             }
 
@@ -519,6 +516,37 @@ public class NPSpanel {
         }
         
         return frequenciaDePico;
+    }
+
+    /** Converte "14-19" ou "14" num intervalo [start, end]. */
+    private static int[] parseSliceRange(String text) {
+        if (text == null || text.trim().isEmpty()) return new int[]{1, 1};
+        text = text.trim();
+        if (text.contains("-")) {
+            String[] p = text.split("-");
+            int a = Integer.parseInt(p[0].trim());
+            int b = Integer.parseInt(p[1].trim());
+            return new int[]{Math.min(a, b), Math.max(a, b)};
+        }
+        int v = Integer.parseInt(text);
+        return new int[]{v, v};
+    }
+
+    /**
+     * Pre-preenche os parametros no campo do topo quando a analise vem da aba
+     * CQ ACR (fatias, tamanho/numero de ROIs e raio de distribuicao em px).
+     */
+    public static void setParams(List<Integer> slices, int roiSizePx, int numRois, double distRadiusPx) {
+        if (slicesField != null && slices != null && !slices.isEmpty()) {
+            List<Integer> s = new ArrayList<>(slices);
+            java.util.Collections.sort(s);
+            slicesField.setText(s.get(0) + "-" + s.get(s.size() - 1));
+        }
+        if (recordPixelSizeField != null && roiSizePx > 0) recordPixelSizeField.setText(String.valueOf(roiSizePx));
+        if (recordNumberField != null && numRois > 0) recordNumberField.setText(String.valueOf(numRois));
+        if (recordRadiusField != null && distRadiusPx > 0) {
+            recordRadiusField.setText(String.valueOf((int) Math.round(distRadiusPx)));
+        }
     }
 
     public static double[] getLastRadialFreq() {

@@ -12,11 +12,13 @@ import ij.plugin.frame.RoiManager;
 /**
  * Painel principal que organiza as ferramentas em abas.
  *
- * Aba principal "CQ ACR": parâmetros DICOM, resultados gerais e a tabela de
- * estruturas copiável para o Excel. As demais abas detalham cada teste:
- * Ruído (NPS), Resolução (TTF), Espessura de corte e CNR/d'. As abas TTF, NPS e
- * NPWE originais permanecem como ferramentas avançadas, assim como a de
- * Modulação de Corrente.
+ * - "CQ ACR": parâmetros DICOM, resultados gerais e a linha copiável para o Excel.
+ * - "Número de CT e Uniformidade": esses dois resultados em texto.
+ * - "Ruído": painel NPS (curva, parâmetros no topo, 2D NPS, resultados em texto).
+ * - "TTF": painel TTF (curvas por inserto, f50/f10, fatias pré-preenchidas).
+ * - "Espessura de corte": perfis das rampas em 4 gráficos + resultados em texto.
+ * - "CNR e d'": CNR em cima e o índice d' (NPWE) embaixo.
+ * - "Modulação de Corrente": teste de TMC.
  */
 public class TopPanel {
 
@@ -27,29 +29,25 @@ public class TopPanel {
         // Aba principal + abas de detalhe (estas se registram como ouvintes do
         // hub de resultados ao serem criadas).
         JPanel acrQcPanel = AcrQcPanel.create();
-        JPanel noisePanel = NoiseTabPanel.create();
-        JPanel resolutionPanel = ResolutionTabPanel.create();
+        JPanel ctUniformityPanel = CtUniformityTabPanel.create();
         JPanel thicknessPanel = SliceThicknessTabPanel.create();
         JPanel cnrDprimePanel = CnrDPrimeTabPanel.create();
 
-        // Ferramentas avançadas (painéis originais).
-        JPanel ttfPanel = TtfPanel.create();
-        JPanel npsPanel = NPSpanel.create();
-        JPanel dPrimePanel = DetectabilityIndexPanel.create();
+        // Painéis "avançados" promovidos a abas de detalhe (base dos testes).
+        JPanel noisePanel = NPSpanel.create();   // Ruído
+        JPanel ttfPanel = TtfPanel.create();      // TTF
         JPanel tmcPanel = TmcPanel.create();
 
         tabbedPane.addTab("CQ ACR", acrQcPanel);
+        tabbedPane.addTab("Número de CT e Uniformidade", ctUniformityPanel);
         tabbedPane.addTab("Ruído", noisePanel);
-        tabbedPane.addTab("Resolução", resolutionPanel);
+        tabbedPane.addTab("TTF", ttfPanel);
         tabbedPane.addTab("Espessura de corte", thicknessPanel);
         tabbedPane.addTab("CNR e d'", cnrDprimePanel);
-        tabbedPane.addTab("TTF (avançado)", ttfPanel);
-        tabbedPane.addTab("NPS (avançado)", npsPanel);
-        tabbedPane.addTab("NPWE (avançado)", dPrimePanel);
         tabbedPane.addTab("Modulação de Corrente", tmcPanel);
 
         rootPanel.add(tabbedPane, BorderLayout.CENTER);
-        rootPanel.setPreferredSize(new Dimension(950, 680));
+        rootPanel.setPreferredSize(new Dimension(980, 700));
 
         // ROI Manager sempre visível junto com o plugin.
         SwingUtilities.invokeLater(() -> {
