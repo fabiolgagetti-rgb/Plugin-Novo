@@ -13,7 +13,6 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 
@@ -28,7 +27,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
 
     private JTextField sliceField;
     private JLabel statusLabel;
-    private JTextArea resultsArea;
+    private JLabel resultLabel;
     private XyChartPanel chartSup1, chartSup2, chartInf1, chartInf2;
     private JButton analyzeBtn;
 
@@ -64,13 +63,12 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
         params.add(statusLabel);
         analyzeBtn.addActionListener(e -> analyze());
 
-        resultsArea = new JTextArea(5, 40);
-        resultsArea.setEditable(false);
-        resultsArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        resultsArea.setBackground(Color.WHITE);
+        resultLabel = new JLabel("Fatia: -   |   Nominal: -   |   Medida: -   |   Conformidade: -");
+        resultLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
         JPanel resultsWrap = new JPanel(new BorderLayout());
         resultsWrap.setBorder(BorderFactory.createTitledBorder("Resultados"));
-        resultsWrap.add(resultsArea, BorderLayout.CENTER);
+        resultsWrap.setBackground(UiKit.BG);
+        resultsWrap.add(resultLabel, BorderLayout.CENTER);
 
         top.add(params, BorderLayout.NORTH);
         top.add(resultsWrap, BorderLayout.CENTER);
@@ -170,16 +168,26 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
 
     private void display(AcrQcAnalyser.AcrQcResult qc, String okStatus) {
         if (qc == null) {
-            resultsArea.setText("");
+            resultLabel.setText("Fatia: -   |   Nominal: -   |   Medida: -   |   Conformidade: -");
             chartSup1.clear(); chartSup2.clear(); chartInf1.clear(); chartInf2.clear();
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append("Fatia analisada: ").append(qc.mod1Center > 0 ? qc.mod1Center : "-").append('\n');
-        sb.append("Espessura DICOM: ").append(fmt(qc.sliceThicknessDicom, "mm")).append('\n');
-        sb.append("Medida (superior): ").append(fmt(qc.sliceThicknessTop, "mm")).append('\n');
-        sb.append("Medida (inferior): ").append(fmt(qc.sliceThicknessBottom, "mm")).append('\n');
-        resultsArea.setText(sb.toString());
+        double measured = mean(qc.sliceThicknessTop, qc.sliceThicknessBottom);
+        AcrTolerances.Status st = AcrTolerances.evalSliceThickness(measured, qc.sliceThicknessDicom);
+        String tol = AcrTolerances.sliceThicknessToleranceText(qc.sliceThicknessDicom);
+        resultLabel.setText(String.format(java.util.Locale.US,
+                "<html>Fatia: %s &nbsp;|&nbsp; Nominal (DICOM): %s &nbsp;|&nbsp; "
+                + "Medida sup.: %s &nbsp;|&nbsp; Medida inf.: %s &nbsp;|&nbsp; "
+                + "Média: %s &nbsp;|&nbsp; Tolerância IN 93: %s &nbsp;|&nbsp; "
+                + "<b>%s</b></html>",
+                qc.mod1Center > 0 ? String.valueOf(qc.mod1Center) : "-",
+                fmt(qc.sliceThicknessDicom, "mm"),
+                fmt(qc.sliceThicknessTop, "mm"),
+                fmt(qc.sliceThicknessBottom, "mm"),
+                fmt(measured, "mm"),
+                tol,
+                st.label));
+        resultLabel.setForeground(statusColor(st));
 
         double step = Double.isNaN(qc.thkProfStepMm) ? 1.0 : qc.thkProfStepMm;
         setChart(chartSup1, "Sup. esq.", qc.thkProfSup1, step);
@@ -206,5 +214,21 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
     private static String fmt(double v, String unit) {
         if (Double.isNaN(v)) return "N/A";
         return String.format(java.util.Locale.US, "%.2f %s", v, unit).trim();
+    }
+
+    private static double mean(double a, double b) {
+        boolean na = Double.isNaN(a), nb = Double.isNaN(b);
+        if (na && nb) return Double.NaN;
+        if (na) return b;
+        if (nb) return a;
+        return (a + b) / 2.0;
+    }
+
+    private static Color statusColor(AcrTolerances.Status st) {
+        switch (st) {
+            case CONFORME: return UiKit.OK;
+            case NAO_CONFORME: return UiKit.ERR;
+            default: return UiKit.MUTED;
+        }
     }
 }

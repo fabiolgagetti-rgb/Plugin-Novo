@@ -17,7 +17,7 @@ import ij.plugin.frame.RoiManager;
  * - "Ruído": painel NPS (curva, parâmetros no topo, 2D NPS, resultados em texto).
  * - "TTF": painel TTF (curvas por inserto, f50/f10, fatias pré-preenchidas).
  * - "Espessura de corte": perfis das rampas em 4 gráficos + resultados em texto.
- * - "CNR e d'": CNR em cima e o índice d' (NPWE) embaixo.
+ * - "CNR e NPWE": CNR em cima e o índice d' (modelo NPWE) embaixo.
  * - "Modulação de Corrente": teste de TMC.
  */
 public class TopPanel {
@@ -43,7 +43,7 @@ public class TopPanel {
         tabbedPane.addTab("Ruído", noisePanel);
         tabbedPane.addTab("TTF", ttfPanel);
         tabbedPane.addTab("Espessura de corte", thicknessPanel);
-        tabbedPane.addTab("CNR e d'", cnrDprimePanel);
+        tabbedPane.addTab("CNR e NPWE", cnrDprimePanel);
         tabbedPane.addTab("Modulação de Corrente", tmcPanel);
 
         rootPanel.add(tabbedPane, BorderLayout.CENTER);

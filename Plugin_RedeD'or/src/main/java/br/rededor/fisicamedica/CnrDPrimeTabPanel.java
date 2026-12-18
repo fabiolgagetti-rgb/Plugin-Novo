@@ -9,7 +9,6 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 
@@ -26,7 +25,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
 
     private JTextField sliceField;
     private JLabel statusLabel;
-    private JTextArea cnrArea;
+    private JLabel cnrLabel;
     private JButton analyzeBtn;
 
     public static JPanel create() {
@@ -57,14 +56,12 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
         cnrParams.add(statusLabel);
         analyzeBtn.addActionListener(e -> analyzeCnr());
 
-        cnrArea = new JTextArea(4, 40);
-        cnrArea.setEditable(false);
-        cnrArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        cnrArea.setBackground(Color.WHITE);
-        cnrArea.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        cnrLabel = new JLabel("Fatia: -   |   Sinal: -   |   Fundo: -   |   CNR: -");
+        cnrLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        cnrLabel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
 
         cnrSection.add(cnrParams, BorderLayout.NORTH);
-        cnrSection.add(cnrArea, BorderLayout.CENTER);
+        cnrSection.add(cnrLabel, BorderLayout.CENTER);
 
         // --- Seção d' (NPWE avançado, embaixo) ---
         JPanel dprimeSection = new JPanel(new BorderLayout());
@@ -136,14 +133,18 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
     }
 
     private void displayCnr(AcrQcAnalyser.AcrQcResult qc, String okStatus) {
-        if (qc == null) { cnrArea.setText(""); return; }
-        StringBuilder sb = new StringBuilder();
-        sb.append("Fatia analisada: ").append(qc.lowContrastSlice > 0 ? qc.lowContrastSlice : "-").append('\n');
-        sb.append("Sinal (massa): ").append(measure(qc.lcSignal)).append('\n');
-        sb.append("Fundo: ").append(measure(qc.lcBackground)).append('\n');
-        sb.append("CNR: ").append(Double.isNaN(qc.cnr) ? "N/A"
-                : String.format(java.util.Locale.US, "%.2f", qc.cnr)).append('\n');
-        cnrArea.setText(sb.toString());
+        if (qc == null) {
+            cnrLabel.setText("Fatia: -   |   Sinal: -   |   Fundo: -   |   CNR: -");
+            return;
+        }
+        cnrLabel.setText(String.format(java.util.Locale.US,
+                "<html>Fatia: %s &nbsp;|&nbsp; Sinal (massa): %s &nbsp;|&nbsp; Fundo: %s &nbsp;|&nbsp; "
+                + "<b>CNR: %s</b> &nbsp;|&nbsp; Tolerância: sem limite (IN 93)</html>",
+                qc.lowContrastSlice > 0 ? String.valueOf(qc.lowContrastSlice) : "-",
+                measure(qc.lcSignal), measure(qc.lcBackground),
+                Double.isNaN(qc.cnr) ? "N/A"
+                        : String.format(java.util.Locale.US, "%.2f", qc.cnr)));
+        cnrLabel.setForeground(UiKit.TEXT);
         setStatus(okStatus, UiKit.OK);
     }
 

@@ -59,7 +59,7 @@ public class TtfPanel {
 
         JPanel params = new JPanel(new GridBagLayout());
         params.setPreferredSize(new Dimension(350, 320));
-        params.setBorder(BorderFactory.createTitledBorder("TTF Parameters"));
+        params.setBorder(BorderFactory.createTitledBorder("Parâmetros da TTF"));
         
         GridBagConstraints pGBC = new GridBagConstraints();
         pGBC.insets = new Insets(5, 5, 5, 5);
@@ -68,44 +68,44 @@ public class TtfPanel {
         int row = 0;
         
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
-        params.add(new JLabel("Slice selection:"), pGBC);
+        params.add(new JLabel("Seleção de fatias:"), pGBC);
         row++;
 
         pGBC.gridwidth = 1;
         pGBC.gridx = 0; pGBC.gridy = row;
-        params.add(new JLabel("Start slice:"), pGBC);
+        params.add(new JLabel("Fatia inicial:"), pGBC);
         startSliceField = new JTextField("1", 3); 
         pGBC.gridx = 1; pGBC.gridy = row;
         params.add(startSliceField, pGBC);
 
         pGBC.gridx = 2; pGBC.gridy = row;
-        params.add(new JLabel("End slice:"), pGBC);
+        params.add(new JLabel("Fatia final:"), pGBC);
         endSliceField = new JTextField("1", 3); 
         pGBC.gridx = 3; pGBC.gridy = row;
         params.add(endSliceField, pGBC);
         row++;
 
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
-        params.add(new JLabel("Detection Method:"), pGBC);
+        params.add(new JLabel("Método de detecção:"), pGBC);
         row++;
         
-        String[] detectionOptions = {"Automatic", "ROI"};
+        String[] detectionOptions = {"Automático", "ROI"};
         detectionModeCombo = new JComboBox<>(detectionOptions);
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
         params.add(detectionModeCombo, pGBC);
         row++;
 
-        avgSlicesCheck = new JCheckBox("Use average slice", true); 
+        avgSlicesCheck = new JCheckBox("Usar fatia média", true); 
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
         params.add(avgSlicesCheck, pGBC);
         row++;
 
-        JButton detectButton = new JButton("Find Edges");
+        JButton detectButton = new JButton("Detectar bordas");
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
         params.add(detectButton, pGBC);
         row++;
         
-        JButton calcButton = new JButton("Calculate TTF");
+        JButton calcButton = new JButton("Calcular TTF");
         pGBC.gridx = 0; pGBC.gridy = row; pGBC.gridwidth = 4;
         params.add(calcButton, pGBC);
         row++;
@@ -118,7 +118,7 @@ public class TtfPanel {
         root.add(params, g);
         
         JPanel results = new JPanel(new GridBagLayout());
-        results.setBorder(BorderFactory.createTitledBorder("TTF Results"));
+        results.setBorder(BorderFactory.createTitledBorder("Resultados da TTF"));
         GridBagConstraints rGBC = new GridBagConstraints();
         rGBC.insets = new Insets(5, 5, 5, 5);
 
@@ -126,10 +126,10 @@ public class TtfPanel {
         String[] curveOptions = {"TTF", "LSF", "ESF"};
         curveTypeCombo = new JComboBox<>(curveOptions);
         
-        JButton showTableButton = new JButton("Show Data Table");
-        JButton clearAllButton = new JButton("Clear All");
+        JButton showTableButton = new JButton("Tabela de dados");
+        JButton clearAllButton = new JButton("Limpar tudo");
         
-        buttonsPanel.add(new JLabel("Show Curve:"));
+        buttonsPanel.add(new JLabel("Exibir curva:"));
         buttonsPanel.add(curveTypeCombo);
         buttonsPanel.add(showTableButton);
         buttonsPanel.add(clearAllButton);
@@ -172,7 +172,7 @@ public class TtfPanel {
 
             SeriesData sd = ImageOpener.getActiveSeriesData();
             if (sd == null) {
-                IJ.log("No active series. Use the file browser to open images");
+                IJ.log("Nenhuma série ativa. Use o navegador de arquivos para abrir as imagens.");
                 return;
             }
             
@@ -189,7 +189,7 @@ public class TtfPanel {
             }
 
             String detectionMode = getDetectionMode();
-            boolean isAuto = detectionMode.equals("Automatic");
+            boolean isAuto = "Automático".equals(detectionMode);
             boolean avgSlices = avgSlicesCheck.isSelected();
             
             Roi userRoi = null;
@@ -199,7 +199,7 @@ public class TtfPanel {
                     userRoi = activeImage.getRoi();
                 }
                 if (userRoi == null) {
-                    IJ.error("Please draw a ROI on the image first, or select 'Automatic' detection.");
+                    IJ.error("Desenhe uma ROI na imagem primeiro, ou selecione a detecção Automática.");
                     return;
                 }
             }
@@ -210,7 +210,7 @@ public class TtfPanel {
             lastCal = cal;
 
             if (lastDetectionResult == null || lastDetectionResult.rois.isEmpty()) {
-                JOptionPane.showMessageDialog(null, "Could not segment edges.", "", JOptionPane.WARNING_MESSAGE);
+                JOptionPane.showMessageDialog(null, "Não foi possível segmentar as bordas.", "", JOptionPane.WARNING_MESSAGE);
             } else {
                 RoiManager manager = RoiManager.getInstance();
                 if(manager==null) manager = new RoiManager();
@@ -225,7 +225,7 @@ public class TtfPanel {
             } 
             
         } catch (NumberFormatException ex) {
-            IJ.error("Invalid slice parameters.");
+            IJ.error("Parâmetros de fatia inválidos.");
         } catch (Exception ex) {
             IJ.handleException(ex);
         }
@@ -241,7 +241,7 @@ public class TtfPanel {
             TtfCalc.mtfResult newResult = TtfCalc.analisarStackComInserts(lastStack, lastCal, lastDetectionResult, 128);
 
             if (newResult == null || newResult.ttfs.isEmpty()) {
-                IJ.error("No TTF calculated for this region.");
+                IJ.error("Nenhuma TTF calculada para esta região.");
                 return;
             }
 
@@ -298,7 +298,8 @@ public class TtfPanel {
         DecimalFormat df = new DecimalFormat("0.00");
 
         for (Integer id : accumulatedTaskIDs) {
-            JCheckBox cb = new JCheckBox("Task " + (id + 1), true);
+            JCheckBox cb = new JCheckBox(materialName(id), true);
+            cb.putClientProperty("taskId", id);
             cb.addActionListener(e -> updateGraph());
             insertCheckBoxes.add(cb);
             
@@ -327,7 +328,7 @@ public class TtfPanel {
             String strF10 = Double.isNaN(f10) ? "N/A" : df.format(f10);
 
             JLabel statsLabel = new JLabel("I0: " + strI0 + " | I1: " + strI1
-                    + " | Contrast: " + strContrast
+                    + " | Contraste: " + strContrast
                     + " | TTF 50%: " + strF50 + " cy/mm | TTF 10%: " + strF10 + " cy/mm");
             statsLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 12));
             
@@ -335,8 +336,8 @@ public class TtfPanel {
             taskChecksPanel.add(statsLabel, cbGbc);
             
             // --- BOTÃO DE REMOÇÃO ATUALIZADO ---
-            JButton removeBtn = new JButton("Clear");
-            removeBtn.setToolTipText("Remove this task from the list");
+            JButton removeBtn = new JButton("Remover");
+            removeBtn.setToolTipText("Remover este inserto da lista");
             // Margens reduzidas e fonte menor para não estufar a linha
             removeBtn.setMargin(new Insets(2, 8, 2, 8));
             removeBtn.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 11));
@@ -362,8 +363,8 @@ public class TtfPanel {
         List<Integer> selectedIDs = new ArrayList<>();
         for (JCheckBox cb : insertCheckBoxes) {
             if (cb.isSelected()) {
-                String text = cb.getText().replace("Task ", "");
-                selectedIDs.add(Integer.parseInt(text) - 1);
+                Object id = cb.getClientProperty("taskId");
+                if (id instanceof Integer) selectedIDs.add((Integer) id);
             }
         }
         
@@ -410,7 +411,7 @@ public class TtfPanel {
             Double contrast = accumulatedTtfResult.contrasts.get(id);
             
             if (curve != null) {
-                String colName = "Task " + (id + 1) + " " + selectedCurve;
+                String colName = materialName(id) + " " + selectedCurve;
                 if (contrast != null) {
                     colName += " (\u0394HU " + String.format("%.0f", contrast) + ")";
                 }
@@ -424,6 +425,29 @@ public class TtfPanel {
         tableFrame.setVisible(true);
     }
     
+    /**
+     * Nome do material do cilindro ACR inferido a partir dos níveis de HU da
+     * borda do inserto (I0 = fundo, I1 = inserto). Usa o nível mais afastado
+     * de zero como o HU do material: Ar &lt; Polietileno &lt; Acrílico &lt; Osso.
+     */
+    public static String materialName(int taskId, Double i0, Double i1) {
+        double hu;
+        if (i0 == null && i1 == null) return "Task " + (taskId + 1);
+        if (i0 == null) hu = i1;
+        else if (i1 == null) hu = i0;
+        else hu = (Math.abs(i1) >= Math.abs(i0)) ? i1 : i0;
+        if (hu < -300) return "Ar";
+        if (hu < 60)   return "Polietileno";
+        if (hu < 300)  return "Acrílico";
+        return "Osso";
+    }
+
+    /** Nome do material do task acumulado (usa I0/I1 guardados). */
+    public static String materialName(int taskId) {
+        return materialName(taskId, accumulatedTtfResult.I0.get(taskId),
+                accumulatedTtfResult.I1.get(taskId));
+    }
+
     /**
      * Frequencia (cy/mm) onde a TTF cruza o nivel-alvo (0.5 ou 0.1) de cima para
      * baixo, por interpolacao linear. NaN se nunca atingir o nivel.
