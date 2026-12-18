@@ -51,6 +51,19 @@ final class AcrTolerances {
     /** Uniformidade: diferença máxima centro-periferia aceitável (HU). */
     static final double UNIFORMITY_MAX_DIFF_HU = 5.0;
 
+    /**
+     * Número de CT (resultado geral IN 93): desvio do valor medido em relação ao
+     * esperado. Água: ≤ 5 HU; ar fora do phantom: ≤ 10 HU.
+     */
+    static final double CT_WATER_MAX_DEV_HU = 5.0;
+    static final double CT_AIR_OUT_MAX_DEV_HU = 10.0;
+
+    static Status evalCtDeviation(double measuredHU, double expectedHU, double maxDevHU) {
+        if (Double.isNaN(measuredHU)) return Status.INDISPONIVEL;
+        return Math.abs(measuredHU - expectedHU) <= maxDevHU
+                ? Status.CONFORME : Status.NAO_CONFORME;
+    }
+
     /** Espessura de corte: desvio absoluto aceitável vs. nominal (mm). */
     static final double SLICE_THICKNESS_TOL_MM = 0.5;
     /** Para cortes finos (< 2 mm) a IN 93 admite desvio relativo de ±50%. */

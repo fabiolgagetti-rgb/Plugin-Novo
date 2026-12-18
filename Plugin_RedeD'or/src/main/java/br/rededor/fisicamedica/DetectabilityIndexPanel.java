@@ -150,10 +150,13 @@ public class DetectabilityIndexPanel {
         AucResultField.setEditable(false);
 
         btnShowImages = new JButton("Visualizar tarefa de detectabilidade");
-        btnShowImages.setEnabled(false); 
+        btnShowImages.setEnabled(false);
+        JPanel showImagesWrap = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 0));
+        showImagesWrap.add(btnShowImages);
         rGBC.gridx = 0; rGBC.gridy = 1; rGBC.gridwidth = 2; rGBC.weightx = 0;
-        rGBC.fill = GridBagConstraints.HORIZONTAL;
-        results.add(btnShowImages, rGBC);
+        rGBC.fill = GridBagConstraints.NONE;
+        rGBC.anchor = GridBagConstraints.CENTER;
+        results.add(showImagesWrap, rGBC);
 
         // Botao "Generate Virtual Anthropomorphic Phantom" removido da interface
         // (o codigo de geracao/analise permanece em gerarPhantomVirtual).

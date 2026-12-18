@@ -33,15 +33,19 @@ public class TmcTabelaDadosPanel extends JPanel {
         add(scrollPane, BorderLayout.CENTER);
     }
     
+    // Formatação com vírgula como separador decimal (padrão brasileiro).
+    private static final java.text.DecimalFormat FMT =
+            new java.text.DecimalFormat("0.##", new java.text.DecimalFormatSymbols(new java.util.Locale("pt", "BR")));
+
     private void fillTable(double[] slice, double[] Dw, double[] mA, double[] stdev) {
         model.setRowCount(0); // Limpa dados existentes
         
         for (int i = 0; i < slice.length; i++) {
             model.addRow(new Object[]{
-                slice[i],
-                Dw[i],
-                mA[i],
-                stdev[i]
+                FMT.format(slice[i]),
+                FMT.format(Dw[i]),
+                FMT.format(mA[i]),
+                FMT.format(stdev[i])
             });
         }
     }

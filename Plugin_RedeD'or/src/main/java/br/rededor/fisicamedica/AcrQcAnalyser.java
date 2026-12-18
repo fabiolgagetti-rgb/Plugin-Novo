@@ -104,7 +104,8 @@ public class AcrQcAnalyser {
         public Measure water    = new Measure("Agua");
         public Measure bone     = new Measure("Osso");
         public Measure airIn    = new Measure("Ar (interno)");
-        public Measure airOut   = new Measure("Ar (fundo/externo)");
+        public Measure airOut   = new Measure("Ar (externo)");
+        public int airOutSlice  = -1;                      // fatia (fora do phantom) usada p/ ar externo
         public Measure poly     = new Measure("Polietileno");
         public Measure acrylic  = new Measure("Acrilico");
 
@@ -461,10 +462,9 @@ public class AcrQcAnalyser {
         measureSliceThickness(ls, r);
 
         // --- 5. Exatidao de distancia entre os pinos de referencia ---
-        // Os pinos (pontos claros a 100mm entre si) ficam na regiao homogenea do
-        // modulo de baixo contraste. Usa-se as coordenadas de referencia da macro
-        // ajustadas pelo centro detectado (sem segmentar, por robustez).
-        int pinSlice = (mod2Center > 0) ? mod2Center : mod3Center;
+        // Os pinos (pontos claros) e as medidas de uniformidade ficam no MESMO
+        // modulo (Modulo 3). Mede-se a distancia na fatia de uniformidade.
+        int pinSlice = (mod3Center > 0) ? mod3Center : mod2Center;
         r.pinSlice = pinSlice;
         measurePinDistance(ls, r, pinSlice);
 
@@ -567,22 +567,19 @@ public class AcrQcAnalyser {
      * de contraste Osso-Ar).
      */
     private static void measureCtNumbers(LoadedSeries ls, AcrQcResult r, List<Integer> mod1) {
-        int first = mod1.get(0);
-        int last = mod1.get(mod1.size() - 1);
-
-        // Candidatas: as duas fatias extremas (uma delas tende a ter o parafuso).
-        int[] candidates = (first == last) ? new int[]{first} : new int[]{first, last};
-
-        CtCandidate best = null;
-        for (int z : candidates) {
-            CtCandidate c = evaluateCtSlice(ls, z);
-            if (c == null) continue;
-            if (best == null || c.score() > best.score()) best = c;
-        }
-
-        if (best == null) {
-            // Fallback: usa a fatia central do Modulo 1.
-            best = evaluateCtSlice(ls, r.mod1Center);
+        // O numero de CT e medido na MESMA fatia da espessura de corte: o centro
+        // do Modulo 1 (r.mod1Center). Fallback: fatias extremas, caso o centro
+        // nao renda insertos detectaveis.
+        CtCandidate best = evaluateCtSlice(ls, r.mod1Center);
+        if (best == null && !mod1.isEmpty()) {
+            int first = mod1.get(0);
+            int last = mod1.get(mod1.size() - 1);
+            int[] fallback = (first == last) ? new int[]{first} : new int[]{first, last};
+            for (int z : fallback) {
+                CtCandidate c = evaluateCtSlice(ls, z);
+                if (c == null) continue;
+                if (best == null || c.score() > best.score()) best = c;
+            }
         }
         if (best == null) {
             r.message = "Falha ao detectar insertos para exatidao do numero de CT.";
@@ -614,11 +611,50 @@ public class AcrQcAnalyser {
         r.water = measureRoi(ip, ls.cal, waterRoi, "Agua");
         addRoiRecord(r.rois, waterRoi, "CT | Agua", r.ctSlice, "CT");
 
-        // Ar no fundo/externo: janela superior, com filtro de HU aplicado no calculo.
-        r.airOut = measureAirOutside(ip, ls.cal, ls.px);
-        int bandH = (int) Math.min(ip.getHeight() / 4, Math.round(40.0 / ls.px));
-        addRoiRecord(r.rois, new Roi(0, 0, ip.getWidth(), bandH),
-                "CT | Ar externo (janela filtrada -1050..-800 HU)", r.ctSlice, "CT");
+        // Ar externo: ROI circular no centro do FOV, numa fatia FORA do phantom
+        // (primeira ou ultima fatia da aquisicao, antes/depois do phantom).
+        measureAirOutside(ls, r);
+    }
+
+    /**
+     * Mede o ar externo com uma ROI circular no centro do FOV, numa fatia que
+     * fica fora do corpo do phantom (a primeira fatia antes do phantom ou a
+     * ultima depois dele). Escolhe entre a primeira e a ultima fatia da
+     * aquisicao aquela cujo centro tenha HU mais proximo de ar (-1000).
+     */
+    private static void measureAirOutside(LoadedSeries ls, AcrQcResult r) {
+        int nSlices = ls.stack.getSize();
+        if (nSlices < 1) { r.airOut = new Measure("Ar (externo)"); return; }
+
+        double rAir = CT_ROI_RADIUS_MM / ls.px;
+        int[] candidates = (r.phantomStart > 1)
+                ? new int[]{1, nSlices}          // ha fatia antes do phantom
+                : new int[]{nSlices, 1};          // comeca no phantom: tenta a ultima primeiro
+
+        Measure best = null;
+        int bestSlice = -1;
+        OvalRoi bestRoi = null;
+        for (int z : candidates) {
+            if (z < 1 || z > nSlices) continue;
+            ImageProcessor ip = ls.stack.getProcessor(z);
+            double cx = ip.getWidth() / 2.0;
+            double cy = ip.getHeight() / 2.0;
+            OvalRoi roi = ovalRoi(cx, cy, rAir);
+            Measure m = measureRoi(ip, ls.cal, roi, "Ar (externo)");
+            if (!m.valid) continue;
+            // Prefere a fatia cujo centro esteja mais perto de ar (-1000 HU).
+            if (best == null || Math.abs(m.mean + 1000) < Math.abs(best.mean + 1000)) {
+                best = m; bestSlice = z; bestRoi = roi;
+            }
+        }
+
+        if (best == null) {
+            r.airOut = new Measure("Ar (externo)");
+            return;
+        }
+        r.airOut = new Measure("Ar (externo)", best.mean, best.sd);
+        r.airOutSlice = bestSlice;
+        addRoiRecord(r.rois, bestRoi, "CT | Ar externo (centro do FOV)", bestSlice, "CT");
     }
 
     private static class CtCandidate {
@@ -678,36 +714,6 @@ public class AcrQcAnalyser {
         c.inserts = inserts;
         c.contrastSpan = (maxHU - minHU);
         return c;
-    }
-
-    /**
-     * Mede o ar no fundo (fora do phantom). Muitas reconstrucoes preenchem a
-     * regiao fora do FOV circular com um valor de "padding" (ex.: -3024 HU), que
-     * NAO e ar real. Por isso medimos a estatistica robusta do ar real ignorando
-     * esses pixels de padding (abaixo de -1050 HU) e qualquer pixel acima de
-     * -800 HU (que ja seria estrutura/phantom). Se nao houver ar real suficiente
-     * (FOV justo), retorna invalido.
-     */
-    private static Measure measureAirOutside(ImageProcessor ip, Calibration cal, double px) {
-        int w = ip.getWidth(), h = ip.getHeight();
-        // Varre a faixa superior da imagem (fora do phantom), coletando ar real.
-        double sum = 0, sumSq = 0; long n = 0;
-        int bandH = (int) Math.min(h / 4, Math.round(40.0 / px));
-        for (int y = 0; y < bandH; y++) {
-            for (int x = 0; x < w; x++) {
-                double hu = (cal != null) ? cal.getCValue(ip.getf(x, y)) : ip.getf(x, y);
-                // Ar real do ambiente: entre -1050 e -800 HU (descarta padding e phantom).
-                if (hu > -1050 && hu < -800) { sum += hu; sumSq += hu * hu; n++; }
-            }
-        }
-        if (n < 50) {
-            Measure m = new Measure("Ar (fundo/externo)");
-            m.valid = false;
-            return m;
-        }
-        double mean = sum / n;
-        double var = Math.max(0, sumSq / n - mean * mean);
-        return new Measure("Ar (fundo/externo)", mean, Math.sqrt(var));
     }
 
     // ------------------------------------------------------------------
