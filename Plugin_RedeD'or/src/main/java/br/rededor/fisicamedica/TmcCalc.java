@@ -38,6 +38,9 @@ public class TmcCalc {
     public void run() {
             SeriesData activeSeriesData = ImageOpener.activeSeriesData;
             if (activeSeriesData != null) {
+                // Reinicia o ROI Manager para as ROIs de cada análise não se misturarem.
+                RoiManager rm = RoiManager.getInstance();
+                if (rm != null) rm.reset();
                 run(activeSeriesData);
                 int[] trimIndices = findTrimIndices(Dw);
                 int firstNonZero = trimIndices[0];
@@ -135,10 +138,18 @@ public class TmcCalc {
     }
 
     public Object[] segmenter(int slicenumber) {
-        ByteProcessor Mask = new ByteProcessor(ip.getWidth(), ip.getHeight());
-        for (int y = 0; y < ip.getHeight(); y++) {
-            for (int x = 0; x < ip.getWidth(); x++) {
-                if (ip.getValue(x, y) >= -50) {
+        // Gaussian blur (sigma=1) apenas para construir a MASCARA. Isso suaviza
+        // os furos dos cilindros de posicionamento da camara de ionizacao (ex.:
+        // phantom de CTDI) para que a segmentacao os preencha. A MEDICAO de
+        // ruido continua sendo feita no 'ip' ORIGINAL (nao borrado), para nao
+        // enviesar o resultado.
+        ImageProcessor ipMask = ip.duplicate();
+        ipMask.blurGaussian(1.0);
+
+        ByteProcessor Mask = new ByteProcessor(ipMask.getWidth(), ipMask.getHeight());
+        for (int y = 0; y < ipMask.getHeight(); y++) {
+            for (int x = 0; x < ipMask.getWidth(); x++) {
+                if (ipMask.getValue(x, y) >= -50) {
                     Mask.putPixel(x, y, 255);
                 } else {
                     Mask.putPixel(x, y, 0);

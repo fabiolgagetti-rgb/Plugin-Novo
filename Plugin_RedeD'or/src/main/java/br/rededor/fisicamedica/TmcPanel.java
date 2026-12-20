@@ -29,7 +29,8 @@ public class TmcPanel {
     private static ChartPanel chartPanel;
     static TmcCalc tmcCalc = new TmcCalc();
 
-    private static javax.swing.JLabel lblPatient, lblProtocol, lblPosition, lblKvp, lblThickness;
+    private static javax.swing.JLabel lblPatient, lblProtocol, lblPosition, lblKvp, lblThickness,
+            lblCtdi, lblDlp;
 
     public static JPanel create() {
         JPanel rightSidePanel = new JPanel(new GridBagLayout());
@@ -123,13 +124,17 @@ public class TmcPanel {
         lblPosition = new javax.swing.JLabel("-");
         lblKvp = new javax.swing.JLabel("-");
         lblThickness = new javax.swing.JLabel("-");
+        lblCtdi = new javax.swing.JLabel("-");
+        lblDlp = new javax.swing.JLabel("-");
 
         int row = 0;
         row = infoRow(p, g, row, "Paciente / série:", lblPatient);
         row = infoRow(p, g, row, "Protocolo:", lblProtocol);
         row = infoRow(p, g, row, "Posição do paciente:", lblPosition);
         row = infoRow(p, g, row, "kVp:", lblKvp);
-        infoRow(p, g, row, "Espessura:", lblThickness);
+        row = infoRow(p, g, row, "Espessura:", lblThickness);
+        row = infoRow(p, g, row, "CTDIvol:", lblCtdi);
+        infoRow(p, g, row, "DLP:", lblDlp);
         return p;
     }
 
@@ -146,7 +151,7 @@ public class TmcPanel {
     private static void refreshDicomInfo() {
         SeriesData sd = ImageOpener.getActiveSeriesData();
         if (sd == null || sd.getFiles().isEmpty()) {
-            setInfo("(nenhuma série ativa)", "-", "-", "-", "-");
+            setInfo("(nenhuma série ativa)", "-", "-", "-", "-", "-", "-");
             return;
         }
         java.io.File f = sd.getFiles().get(0);
@@ -157,11 +162,15 @@ public class TmcPanel {
         String position = DicomProcessor.getTag(meta, "0018,5100"); // Patient Position
         String kvp = DicomProcessor.getTag(meta, "0018,0060");
         String thick = DicomProcessor.getTag(meta, "0018,0050");
+        String ctdi = DicomProcessor.getTag(meta, "0018,9345");
+        String dlp = DicomProcessor.getTag(meta, "0018,9346");
 
         setInfo(patient + " / " + series, protocol,
                 describePatientPosition(position),
                 isBlank(kvp) ? "-" : kvp + " kV",
-                isBlank(thick) ? "-" : thick + " mm");
+                isBlank(thick) ? "-" : thick + " mm",
+                isBlank(ctdi) ? "-" : ctdi + " mGy",
+                isBlank(dlp) ? "-" : dlp + " mGy·cm");
     }
 
     /** Expande a sigla DICOM de posição do paciente (ex.: FFS -> Feet First Supine). */
@@ -183,12 +192,15 @@ public class TmcPanel {
         return c + " (" + full + ")";
     }
 
-    private static void setInfo(String patient, String protocol, String position, String kvp, String thick) {
+    private static void setInfo(String patient, String protocol, String position, String kvp,
+                                String thick, String ctdi, String dlp) {
         lblPatient.setText(patient);
         lblProtocol.setText(protocol);
         lblPosition.setText(position);
         lblKvp.setText(kvp);
         lblThickness.setText(thick);
+        lblCtdi.setText(ctdi);
+        lblDlp.setText(dlp);
     }
 
     private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
