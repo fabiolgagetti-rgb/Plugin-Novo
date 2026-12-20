@@ -130,7 +130,7 @@ public class NPSpanel {
         params.add(recordRadiusField, gbc);
         row++;
 
-        detrendCheck = new JCheckBox("Remover tendência das ROIs (ajuste polinomial de 2ª ordem)", true);
+        detrendCheck = new JCheckBox("Subtrair tendência das ROIs com ajuste polinomial de 2ª ordem", true);
         gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
         params.add(detrendCheck, gbc);
         row++;
@@ -183,7 +183,7 @@ public class NPSpanel {
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.anchor = GridBagConstraints.WEST;
 
-        resultLabel = new JLabel("Fatias: -   |   Variância: -   |   NPS integrada: -"
+        resultLabel = new JLabel("Variância: -   |   NPS integrada: -"
                 + "   |   Freq. de pico: -   |   Freq. média: -");
         resultLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 13));
         gbc.gridx = 0; gbc.gridy = rrow; gbc.gridwidth = 2; gbc.weightx = 1.0;
@@ -219,12 +219,12 @@ public class NPSpanel {
         g.fill = GridBagConstraints.BOTH;
 
         g.gridx = 0; g.gridy = 0; 
-        g.weightx = 0.3; 
+        g.weightx = 0.42; 
         g.weighty = 1.0;
         root.add(params, g);
 
         g.gridx = 1; g.gridy = 0; 
-        g.weightx = 0.7;
+        g.weightx = 0.58;
         g.weighty = 1.0;
         root.add(results, g);
 
@@ -250,13 +250,12 @@ public class NPSpanel {
         return root;
     }
 
-    private static void updateResultLabel(String slices, double variance, double integrated,
+    private static void updateResultLabel(double variance, double integrated,
                                           double peakFreq, double meanFreq) {
         if (resultLabel == null) return;
         resultLabel.setText(String.format(java.util.Locale.US,
-                "Fatias: %s   |   Variância: %s   |   NPS integrada: %s"
+                "Variância: %s   |   NPS integrada: %s"
                         + "   |   Freq. de pico: %s cy/mm   |   Freq. média: %s cy/mm",
-                slices == null || slices.isEmpty() ? "-" : slices,
                 DF.format(variance), DF.format(integrated),
                 DF.format(peakFreq), DF.format(meanFreq)));
     }
@@ -430,7 +429,7 @@ public class NPSpanel {
             integratedField.setText(DF.format(integratedNPS));
             peakFreqField.setText(DF.format(freqPico));
             meanFreqField.setText(DF.format(meanFreq));
-            updateResultLabel(start + "-" + end, varianceMean, integratedNPS, freqPico, meanFreq);
+            updateResultLabel(varianceMean, integratedNPS, freqPico, meanFreq);
 
         } catch (NumberFormatException ex) {
             IJ.error("Parâmetros inválidos.");
@@ -568,8 +567,6 @@ public class NPSpanel {
         if (integratedField != null) integratedField.setText(DF.format(integratedNPS));
         if (peakFreqField != null)   peakFreqField.setText(DF.format(peakFreq));
         if (meanFreqField != null)   meanFreqField.setText(DF.format(meanFreq));
-        String slices = (startSliceField != null && endSliceField != null)
-                ? startSliceField.getText().trim() + "-" + endSliceField.getText().trim() : "-";
-        updateResultLabel(slices, variance, integratedNPS, peakFreq, meanFreq);
+        updateResultLabel(variance, integratedNPS, peakFreq, meanFreq);
     }
 }

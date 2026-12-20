@@ -72,7 +72,7 @@ public class TtfGraphManager {
 
             if (yData == null || yData.length == 0) continue;
 
-            String seriesName = "Task " + (currentID + 1);
+            String seriesName = TtfPanel.materialName(currentID);
 
             XYSeries series = new XYSeries(seriesName);
             

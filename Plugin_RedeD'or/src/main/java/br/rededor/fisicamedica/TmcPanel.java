@@ -29,6 +29,8 @@ public class TmcPanel {
     private static ChartPanel chartPanel;
     static TmcCalc tmcCalc = new TmcCalc();
 
+    private static javax.swing.JLabel lblPatient, lblProtocol, lblPosition, lblKvp, lblThickness;
+
     public static JPanel create() {
         JPanel rightSidePanel = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
@@ -63,17 +65,30 @@ public class TmcPanel {
         gbc.anchor = GridBagConstraints.NORTHWEST;
         gbc.fill = GridBagConstraints.HORIZONTAL;
 
-        JButton calculateButton = new JButton("Calculate");
+        // Informações DICOM da aquisição (inclui posição do paciente).
+        JPanel dicom = buildDicomInfo();
         gbc.gridx = 0;
         gbc.gridy = 0;
+        panel.add(dicom, gbc);
+
+        JButton refreshButton = new JButton("Atualizar informações");
+        JButton calculateButton = new JButton("Calcular");
+        JPanel buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 6, 0));
+        buttons.add(refreshButton);
+        buttons.add(calculateButton);
+        gbc.gridx = 0;
+        gbc.gridy = 1;
         gbc.anchor = GridBagConstraints.CENTER;
-        panel.add(calculateButton, gbc);
+        panel.add(buttons, gbc);
+        refreshButton.addActionListener(e -> refreshDicomInfo());
 
         double[] array = {0};
         TmcTabelaDadosPanel tabelaPanel = new TmcTabelaDadosPanel(array, array, array, array);
         gbc.gridx = 0;
-        gbc.gridy = 1;
+        gbc.gridy = 2;
+        gbc.anchor = GridBagConstraints.NORTHWEST;
         panel.add(tabelaPanel, gbc);
+        refreshDicomInfo();
         panel.revalidate();
         panel.repaint();
 
@@ -81,28 +96,103 @@ public class TmcPanel {
             try {
                 tmcCalc.run();
                 updateResults();
-                // Remove a tabela anterior (componente de indice 1) e recria com os dados.
-                if (panel.getComponentCount() > 1) {
-                    panel.remove(1);
-                }
-
-                TmcTabelaDadosPanel tabelaPanel2 = new TmcTabelaDadosPanel(
-                        tmcCalc.position, tmcCalc.Dw, tmcCalc.mA, tmcCalc.stdev);
-                gbc.gridx = 0;
-                gbc.gridy = 1;
-                gbc.weightx = 1.0;
-                gbc.weighty = 1.0;
-                gbc.fill = GridBagConstraints.BOTH;
-                gbc.gridwidth = GridBagConstraints.REMAINDER;
-
-                panel.add(tabelaPanel2, gbc);
+                refreshDicomInfo();
+                tabelaPanel.updateData(tmcCalc.position, tmcCalc.Dw, tmcCalc.mA, tmcCalc.stdev);
                 panel.revalidate();
                 panel.repaint();
             } catch (NumberFormatException ex) {
-                IJ.error("Unable to calculate");
+                IJ.error("Não foi possível calcular.");
             }
         });
     }
+
+    // ------------------------------------------------------------------
+    // Informações DICOM da aquisição
+    // ------------------------------------------------------------------
+
+    private static JPanel buildDicomInfo() {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setBorder(BorderFactory.createTitledBorder("Informações da aquisição (DICOM)"));
+        GridBagConstraints g = new GridBagConstraints();
+        g.insets = new Insets(2, 5, 2, 5);
+        g.anchor = GridBagConstraints.WEST;
+        g.fill = GridBagConstraints.HORIZONTAL;
+
+        lblPatient = new javax.swing.JLabel("-");
+        lblProtocol = new javax.swing.JLabel("-");
+        lblPosition = new javax.swing.JLabel("-");
+        lblKvp = new javax.swing.JLabel("-");
+        lblThickness = new javax.swing.JLabel("-");
+
+        int row = 0;
+        row = infoRow(p, g, row, "Paciente / série:", lblPatient);
+        row = infoRow(p, g, row, "Protocolo:", lblProtocol);
+        row = infoRow(p, g, row, "Posição do paciente:", lblPosition);
+        row = infoRow(p, g, row, "kVp:", lblKvp);
+        infoRow(p, g, row, "Espessura:", lblThickness);
+        return p;
+    }
+
+    private static int infoRow(JPanel p, GridBagConstraints g, int row, String key, javax.swing.JLabel value) {
+        g.gridx = 0; g.gridy = row; g.weightx = 0;
+        javax.swing.JLabel k = new javax.swing.JLabel(key);
+        k.setFont(k.getFont().deriveFont(java.awt.Font.BOLD));
+        p.add(k, g);
+        g.gridx = 1; g.weightx = 1;
+        p.add(value, g);
+        return row + 1;
+    }
+
+    private static void refreshDicomInfo() {
+        SeriesData sd = ImageOpener.getActiveSeriesData();
+        if (sd == null || sd.getFiles().isEmpty()) {
+            setInfo("(nenhuma série ativa)", "-", "-", "-", "-");
+            return;
+        }
+        java.io.File f = sd.getFiles().get(0);
+        String meta = sd.getMetadata(f);
+        String patient = orDash(DicomProcessor.getTag(meta, "0010,0010"));
+        String series = orDash(sd.getSeriesDescription());
+        String protocol = orDash(DicomProcessor.getTag(meta, "0018,1030"));
+        String position = DicomProcessor.getTag(meta, "0018,5100"); // Patient Position
+        String kvp = DicomProcessor.getTag(meta, "0018,0060");
+        String thick = DicomProcessor.getTag(meta, "0018,0050");
+
+        setInfo(patient + " / " + series, protocol,
+                describePatientPosition(position),
+                isBlank(kvp) ? "-" : kvp + " kV",
+                isBlank(thick) ? "-" : thick + " mm");
+    }
+
+    /** Expande a sigla DICOM de posição do paciente (ex.: FFS -> Feet First Supine). */
+    private static String describePatientPosition(String code) {
+        if (isBlank(code)) return "-";
+        String c = code.trim().toUpperCase(java.util.Locale.US);
+        String full;
+        switch (c) {
+            case "HFS": full = "Head First-Supine"; break;
+            case "HFP": full = "Head First-Prone"; break;
+            case "HFDR": full = "Head First-Decubitus Right"; break;
+            case "HFDL": full = "Head First-Decubitus Left"; break;
+            case "FFS": full = "Feet First-Supine"; break;
+            case "FFP": full = "Feet First-Prone"; break;
+            case "FFDR": full = "Feet First-Decubitus Right"; break;
+            case "FFDL": full = "Feet First-Decubitus Left"; break;
+            default: return c;
+        }
+        return c + " (" + full + ")";
+    }
+
+    private static void setInfo(String patient, String protocol, String position, String kvp, String thick) {
+        lblPatient.setText(patient);
+        lblProtocol.setText(protocol);
+        lblPosition.setText(position);
+        lblKvp.setText(kvp);
+        lblThickness.setText(thick);
+    }
+
+    private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
+    private static String orDash(String s) { return isBlank(s) ? "-" : s.trim(); }
 
     private static void updateResults() {
         TmcGraphManager.updateChart(tmcCalc);
