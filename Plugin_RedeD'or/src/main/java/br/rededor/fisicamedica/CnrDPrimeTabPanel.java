@@ -85,7 +85,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
     public void onResultsUpdated() {
         AcrQcAnalyser.AcrQcResult qc = AcrResults.qc();
         if (qc != null && qc.lowContrastSlice > 0) sliceField.setText(String.valueOf(qc.lowContrastSlice));
-        displayCnr(qc, "Resultado da análise do phantom.");
+        displayCnr(qc, "");
     }
 
     private void analyzeCnr() {
@@ -118,7 +118,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
                         shared.cnr = res.cnr;
                         shared.lowContrastSlice = res.lowContrastSlice;
                     }
-                    displayCnr(res, "Análise concluída. ROIs atualizadas.");
+                    displayCnr(res, "");
                     RoiPublisher.removeByTestMarker("CNR");
                     RoiPublisher.publish(
                             AcrResults.image() != null ? AcrResults.image() : ImageOpener.getActiveImagePlus(),
@@ -145,7 +145,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
                 Double.isNaN(qc.cnr) ? "N/A"
                         : String.format(java.util.Locale.US, "%.2f", qc.cnr)));
         cnrLabel.setForeground(UiKit.TEXT);
-        setStatus(okStatus, UiKit.OK);
+        setStatus(okStatus, UiKit.OK);   // vazio em caso de sucesso
     }
 
     private static String measure(AcrQcAnalyser.Measure m) {

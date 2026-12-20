@@ -70,78 +70,86 @@ public class NPSpanel {
         JPanel params = new JPanel(new GridBagLayout());
         params.setBorder(BorderFactory.createTitledBorder("Parâmetros do NPS"));
 
+        // Constraints próprias do painel de parâmetros (campos com largura
+        // natural, rótulos à esquerda), como na aba TTF.
+        GridBagConstraints p = new GridBagConstraints();
+        p.insets = new Insets(4, 5, 4, 5);
+        p.anchor = GridBagConstraints.WEST;
+        p.fill = GridBagConstraints.NONE;
+
         int row = 0;
 
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("Fatia inicial:"), gbc);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
+        params.add(new JLabel("Fatia inicial:"), p);
         startSliceField = new JTextField("1", 4);
-        gbc.gridx = 1; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(startSliceField, gbc);
+        p.gridx = 1; p.gridy = row;
+        params.add(startSliceField, p);
 
-        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(new JLabel("Fatia final:"), gbc);
+        p.gridx = 2; p.gridy = row;
+        params.add(new JLabel("Fatia final:"), p);
         endSliceField = new JTextField("1", 4);
-        gbc.gridx = 3; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(endSliceField, gbc);
+        p.gridx = 3; p.gridy = row;
+        params.add(endSliceField, p);
         // Campo interno (nao exibido) mantido por compatibilidade.
         slicesField = new JTextField("1", 10);
         row++;
         
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(new JLabel("Posicionamento das ROIs:"), gbc);
-        
+        p.gridx = 0; p.gridy = row; p.gridwidth = 2;
+        params.add(new JLabel("Posicionamento das ROIs:"), p);
         positioningCombo = new JComboBox<>(new String[]{"Automático", "Manual"});
-        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(positioningCombo, gbc);
+        p.gridx = 2; p.gridy = row; p.gridwidth = 2;
+        params.add(positioningCombo, p);
         row++;
 
         btnAddRoi = new JButton("Adicionar ROI atual");
         btnClearRois = new JButton("Limpar todas");
         lblRoiCount = new JLabel("ROIs: 0");
-        
         btnAddRoi.setEnabled(false);
         btnClearRois.setEnabled(false);
 
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(btnAddRoi, gbc);
-        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(btnClearRois, gbc);
-        gbc.gridx = 3; gbc.gridy = row; gbc.gridwidth = 1;
-        params.add(lblRoiCount, gbc);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 2;
+        params.add(btnAddRoi, p);
+        p.gridx = 2; p.gridy = row; p.gridwidth = 1;
+        params.add(btnClearRois, p);
+        p.gridx = 3; p.gridy = row; p.gridwidth = 1;
+        params.add(lblRoiCount, p);
         row++; 
 
-        gbc.gridx = 0; gbc.gridy = row;
-        params.add(new JLabel("Tamanho da ROI (px):"), gbc);
-        recordPixelSizeField = new JTextField("64", 6);
-        gbc.gridx = 1; gbc.gridy = row;
-        params.add(recordPixelSizeField, gbc);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
+        params.add(new JLabel("Tamanho da ROI (px):"), p);
+        recordPixelSizeField = new JTextField("64", 4);
+        p.gridx = 1; p.gridy = row;
+        params.add(recordPixelSizeField, p);
 
-        gbc.gridx = 2; gbc.gridy = row;
-        params.add(new JLabel("N. de ROIs:"), gbc);
-        recordNumberField = new JTextField("12", 6);
-        gbc.gridx = 3; gbc.gridy = row;
-        params.add(recordNumberField, gbc);
+        p.gridx = 2; p.gridy = row;
+        params.add(new JLabel("N. de ROIs:"), p);
+        recordNumberField = new JTextField("12", 4);
+        p.gridx = 3; p.gridy = row;
+        params.add(recordNumberField, p);
         row++;
         
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(new JLabel("Raio de distribuição (px):"), gbc);
-        recordRadiusField = new JTextField("64", 6);
-        gbc.gridx = 2; gbc.gridy = row; gbc.gridwidth = 2;
-        params.add(recordRadiusField, gbc);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
+        params.add(new JLabel("Raio de distribuição (px):"), p);
+        recordRadiusField = new JTextField("64", 4);
+        p.gridx = 1; p.gridy = row;
+        params.add(recordRadiusField, p);
         row++;
 
-        detrendCheck = new JCheckBox("Subtrair tendência das ROIs com ajuste polinomial de 2ª ordem", true);
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
-        params.add(detrendCheck, gbc);
+        detrendCheck = new JCheckBox("Detrend com polinômio de 2ª ordem", true);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
+        params.add(detrendCheck, p);
         row++;
 
         JButton calcBtn = new JButton("Analisar");
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
-        params.add(calcBtn, gbc);
+        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
+        p.anchor = GridBagConstraints.CENTER;
+        params.add(calcBtn, p);
         row++;
 
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 4;
-        params.add(Box.createVerticalGlue(), gbc);
+        // Empurra os parâmetros para o topo.
+        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
+        p.weighty = 1.0; p.fill = GridBagConstraints.VERTICAL;
+        params.add(Box.createVerticalGlue(), p);
 
         positioningCombo.addActionListener(e -> {
             boolean isManual = "Manual".equals(positioningCombo.getSelectedItem());

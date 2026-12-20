@@ -40,13 +40,19 @@ public class TopPanel {
 
         tabbedPane.addTab("CQ ACR", acrQcPanel);
         tabbedPane.addTab("Número de CT e Uniformidade", ctUniformityPanel);
-        tabbedPane.addTab("Ruído", noisePanel);
+        tabbedPane.addTab("Ruído|NPS", noisePanel);
         tabbedPane.addTab("TTF", ttfPanel);
         tabbedPane.addTab("Espessura de corte", thicknessPanel);
         tabbedPane.addTab("CNR e NPWE", cnrDprimePanel);
         tabbedPane.addTab("Modulação de Corrente", tmcPanel);
 
-        rootPanel.add(tabbedPane, BorderLayout.CENTER);
+        // Super-abas por modalidade. As abas de TC ficam dentro de "Tomografia";
+        // "Ressonância" fica reservada para a futura análise de RM.
+        JTabbedPane modalityPane = new JTabbedPane();
+        modalityPane.addTab("Tomografia", tabbedPane);
+        modalityPane.addTab("Ressonância", buildRessonanciaPlaceholder());
+
+        rootPanel.add(modalityPane, BorderLayout.CENTER);
         rootPanel.setPreferredSize(new Dimension(980, 700));
 
         // ROI Manager sempre visível junto com o plugin.
@@ -57,5 +63,15 @@ public class TopPanel {
         });
 
         return rootPanel;
+    }
+
+    /** Placeholder da super-aba Ressonância (análise de RM a implementar). */
+    private static JPanel buildRessonanciaPlaceholder() {
+        JPanel p = new JPanel(new BorderLayout());
+        javax.swing.JLabel l = new javax.swing.JLabel(
+                "Análise de Ressonância Magnética (a implementar).", javax.swing.SwingConstants.CENTER);
+        l.setForeground(UiKit.MUTED);
+        p.add(l, BorderLayout.CENTER);
+        return p;
     }
 }

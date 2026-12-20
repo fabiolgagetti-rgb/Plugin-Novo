@@ -114,7 +114,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
     public void onResultsUpdated() {
         AcrQcAnalyser.AcrQcResult qc = AcrResults.qc();
         if (qc != null && qc.mod1Center > 0) sliceField.setText(String.valueOf(qc.mod1Center));
-        display(qc, "Resultado da análise do phantom.");
+        display(qc, "");
     }
 
     private void analyze() {
@@ -152,7 +152,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
                         shared.thkProfStepMm = res.thkProfStepMm;
                         shared.mod1Center = res.mod1Center;
                     }
-                    display(res, "Análise concluída. ROIs atualizadas.");
+                    display(res, "");
                     RoiPublisher.removeByTestMarker("Espessura");
                     RoiPublisher.publish(
                             AcrResults.image() != null ? AcrResults.image() : ImageOpener.getActiveImagePlus(),

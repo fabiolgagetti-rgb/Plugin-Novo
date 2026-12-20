@@ -16,6 +16,12 @@ final class RoiPublisher {
 
     private RoiPublisher() {}
 
+    /** Apaga todas as ROIs do ROI Manager (usado ao iniciar uma nova análise). */
+    static void reset() {
+        RoiManager manager = RoiManager.getInstance();
+        if (manager != null) manager.reset();
+    }
+
     /** Adiciona um conjunto de ROIs ao manager; retorna quantas foram adicionadas. */
     static int publish(ImagePlus image, List<AcrQcAnalyser.RoiRecord> records) {
         if (records == null || records.isEmpty()) return 0;

@@ -112,7 +112,7 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
     // ------------------------------------------------------------------
 
     private JPanel buildUniformity() {
-        JPanel section = UiKit.section("Uniformidade e ruído (tolerância IN nº 93/2021)");
+        JPanel section = UiKit.section("Uniformidade e ruído");
         uSliceLabel = UiKit.muted("Fatia analisada: -");
 
         uLines = new JLabel[5];
@@ -193,8 +193,7 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
                 fmt(r.noise, "HU")));
         noiseLine.setForeground(UiKit.TEXT);
 
-        statusLabel.setText("Resultado da análise do phantom.");
-        statusLabel.setForeground(UiKit.OK);
+        statusLabel.setText("");
     }
 
     private void addCtRow(AcrTolerances.CtRef ref, AcrQcAnalyser.Measure m) {

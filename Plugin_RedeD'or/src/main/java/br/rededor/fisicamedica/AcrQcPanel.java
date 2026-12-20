@@ -31,7 +31,7 @@ import ij.ImagePlus;
 public class AcrQcPanel {
 
     private static JLabel lblPatient, lblProtocol, lblKernel, lblThickness, lblKvp, lblMa,
-            lblRotTime, lblPitch;
+            lblRotTime, lblPitch, lblCtdi, lblDlp;
     private static JLabel statusLabel, geometryLabel;
     private static JLabel resCtWater, resCtAirOut, resUniformity, resThickness,
             resDistance, resNoise, resCnr, resDPrime, resAuc;
@@ -49,8 +49,6 @@ public class AcrQcPanel {
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
         content.setBackground(UiKit.BG);
         content.add(buildSummary());
-        content.add(Box.createVerticalStrut(8));
-        content.add(buildExcelSection());
         content.add(Box.createVerticalGlue());
 
         root.add(content, BorderLayout.CENTER);
@@ -88,12 +86,15 @@ public class AcrQcPanel {
         lblMa = UiKit.value();
         lblRotTime = UiKit.value();
         lblPitch = UiKit.value();
+        lblCtdi = UiKit.value();
+        lblDlp = UiKit.value();
 
         int row = 0;
         row = headerRow(grid, g, row, "Paciente / série:", lblPatient, "Protocolo:", lblProtocol);
         row = headerRow(grid, g, row, "Kernel:", lblKernel, "Espessura:", lblThickness);
         row = headerRow(grid, g, row, "kVp:", lblKvp, "mA:", lblMa);
-        headerRow(grid, g, row, "Tempo de rotação:", lblRotTime, "Pitch:", lblPitch);
+        row = headerRow(grid, g, row, "Tempo de rotação:", lblRotTime, "Pitch:", lblPitch);
+        headerRow(grid, g, row, "CTDIvol:", lblCtdi, "DLP:", lblDlp);
         header.add(grid, BorderLayout.CENTER);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
@@ -130,7 +131,7 @@ public class AcrQcPanel {
     // ------------------------------------------------------------------
 
     private static JPanel buildSummary() {
-        JPanel section = UiKit.section("Resultados gerais (conformidade ANVISA IN nº 93/2021)");
+        JPanel section = UiKit.section("Resultados gerais");
         geometryLabel = UiKit.muted("Fatias analisadas: -");
 
         resCtWater = resultLine();
@@ -153,10 +154,19 @@ public class AcrQcPanel {
             lines.add(Box.createVerticalStrut(3));
         }
 
+        // Linha para o relatório (Excel) agrupada junto dos resultados, sem texto prévio.
+        excelArea = new javax.swing.JTextArea(2, 60);
+        excelArea.setEditable(false);
+        excelArea.setLineWrap(true);
+        excelArea.setWrapStyleWord(false);
+        excelArea.setFont(new java.awt.Font("Monospaced", java.awt.Font.PLAIN, 12));
+        excelArea.setBackground(Color.WHITE);
+
         JPanel wrap = new JPanel(new BorderLayout(0, 6));
         wrap.setBackground(UiKit.BG);
         wrap.add(geometryLabel, BorderLayout.NORTH);
         wrap.add(lines, BorderLayout.CENTER);
+        wrap.add(new JScrollPane(excelArea), BorderLayout.SOUTH);
         section.add(wrap, BorderLayout.CENTER);
         return section;
     }
@@ -172,18 +182,6 @@ public class AcrQcPanel {
     // Tabela de estruturas (para copiar ao Excel)
     // ------------------------------------------------------------------
 
-    private static JPanel buildExcelSection() {
-        JPanel section = UiKit.section("Linha para o relatório (copiar e colar no Excel)");
-        excelArea = new javax.swing.JTextArea(4, 60);
-        excelArea.setEditable(false);
-        excelArea.setLineWrap(true);
-        excelArea.setWrapStyleWord(false);
-        excelArea.setFont(new java.awt.Font("Monospaced", java.awt.Font.PLAIN, 12));
-        excelArea.setBackground(Color.WHITE);
-        section.add(new JScrollPane(excelArea), BorderLayout.CENTER);
-        return section;
-    }
-
     private static JLabel bold(String s) {
         JLabel l = new JLabel(s);
         l.setFont(UiKit.LABEL_BOLD);
@@ -198,7 +196,7 @@ public class AcrQcPanel {
     private static void refreshDicomInfo() {
         SeriesData sd = ImageOpener.getActiveSeriesData();
         if (sd == null || sd.getFiles().isEmpty()) {
-            setInfo("(nenhuma série ativa)", "-", "-", "-", "-", "-", "-", "-");
+            setInfo("(nenhuma série ativa)", "-", "-", "-", "-", "-", "-", "-", "-", "-");
             return;
         }
         File f = sd.getFiles().get(0);
@@ -214,15 +212,20 @@ public class AcrQcPanel {
         String rot = tag(meta, "0018,9305");
         if (isBlank(rot)) rot = tag(meta, "0018,1150");
         String pitch = tag(meta, "0018,9311");
+        String ctdi = ctdiVol(meta);
+        String dlp = dlp(meta);
 
         setInfo(patient + " / " + series, orDash(protocol), orDash(kernel),
                 isBlank(thick) ? "-" : thick + " mm",
                 isBlank(kvp) ? "-" : kvp + " kV", orDash(ma),
-                isBlank(rot) ? "-" : rot, orDash(pitch));
+                isBlank(rot) ? "-" : rot, orDash(pitch),
+                isBlank(ctdi) ? "-" : ctdi + " mGy",
+                isBlank(dlp) ? "-" : dlp + " mGy·cm");
     }
 
     private static void setInfo(String patient, String protocol, String kernel, String thickness,
-                                String kvp, String ma, String rot, String pitch) {
+                                String kvp, String ma, String rot, String pitch,
+                                String ctdi, String dlp) {
         lblPatient.setText(patient);
         lblProtocol.setText(protocol);
         lblKernel.setText(kernel);
@@ -231,6 +234,22 @@ public class AcrQcPanel {
         lblMa.setText(ma);
         lblRotTime.setText(rot);
         lblPitch.setText(pitch);
+        lblCtdi.setText(ctdi);
+        lblDlp.setText(dlp);
+    }
+
+    /** CTDIvol (0018,9345). */
+    static String ctdiVol(String meta) {
+        return DicomProcessor.getTag(meta, "0018,9345");
+    }
+
+    /**
+     * DLP: não há elemento DICOM padrão de nível superior; é reportado no RDSR.
+     * Tenta tags usadas por alguns fabricantes e retorna vazio se ausente.
+     */
+    static String dlp(String meta) {
+        String v = DicomProcessor.getTag(meta, "0018,9346"); // alguns vendors
+        return v;
     }
 
     private static String tag(String meta, String t) { return DicomProcessor.getTag(meta, t); }
@@ -303,6 +322,8 @@ public class AcrQcPanel {
 
     private static int publishRois(ImagePlus image, AcrQcAnalyser.AcrQcResult qc,
                                    AcrQcAnalyser.ImageQualityResult iq) {
+        // Reinicia o ROI Manager a cada nova análise para as ROIs não se misturarem.
+        RoiPublisher.reset();
         java.util.List<AcrQcAnalyser.RoiRecord> records = new java.util.ArrayList<>();
         if (qc != null) records.addAll(qc.rois);
         if (iq != null) records.addAll(iq.rois);
