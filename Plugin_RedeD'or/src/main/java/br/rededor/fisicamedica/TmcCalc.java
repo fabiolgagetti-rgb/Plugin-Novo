@@ -38,9 +38,6 @@ public class TmcCalc {
     public void run() {
             SeriesData activeSeriesData = ImageOpener.activeSeriesData;
             if (activeSeriesData != null) {
-                // Reinicia o ROI Manager para as ROIs de cada análise não se misturarem.
-                RoiManager rm = RoiManager.getInstance();
-                if (rm != null) rm.reset();
                 run(activeSeriesData);
                 int[] trimIndices = findTrimIndices(Dw);
                 int firstNonZero = trimIndices[0];
@@ -54,41 +51,38 @@ public class TmcCalc {
                 slice=trimmedSlices;
                 
                 int size = trimmedDw.length;
-                // Savitzky-Golay exige janela ÍMPAR e >= 5; se houver poucas
-                // fatias válidas (ex.: série que não é de modulação de corrente),
-                // mantém os dados sem suavizar em vez de estourar.
-                if (size >= 5) {
-                    float[] fDw = new float[size];
-                    for(int i=0; i<size; i++) {
-                        fDw[i] = (float) trimmedDw[i];
-                    }
-                    int w = sgWindow(size, 6);
-
-                    SgFilter sg = new SgFilter(w, 0, 2);
-                    float[]h = new float[size];
-                    float[] smoothDw = new float[size];
-                    sg.process(fDw, h, smoothDw);
-                    for(int k=0;k<size;k++) {
-                        Dw[k] = (double) smoothDw[k];
-                    }
-
-                    size = trimmedStdev.length;
-                    fDw= new float[size];
-                    for(int i=0; i<size; i++) {
-                        fDw[i] = (float) trimmedStdev[i];
-                    }
-                    w = sgWindow(size, 20);
-
-                    sg = new SgFilter(w, 0, 2);
-                    smoothDw = new float[size];
-                    sg.process(fDw, h, smoothDw);
-                    for(int k=0;k<size;k++) {
-                        stdev[k] = (double) smoothDw[k];
-                    }
-                } else {
-                    for (int k = 0; k < size; k++) Dw[k] = trimmedDw[k];
+                float[] fDw = new float[size];
+                for(int i=0; i<size; i++) {
+                	fDw[i] = (float) trimmedDw[i];
                 }
+                int w = size/6;
+                if(w % 2 == 0) w++;
+
+                SgFilter sg = new SgFilter(w, 0, 2);
+    	        float[]h = new float[size];
+    	        float[] smoothDw = new float[size];
+        		sg.process(fDw, h, smoothDw);
+            	for(int k=0;k<size;k++) {
+            		Dw[k] = (double) smoothDw[k];
+            	}
+            //	Dw = trimmedDw;
             	mA=trimmedMA;
+            	
+            	 size = trimmedStdev.length;
+            	 fDw= new float[size];
+                 for(int i=0; i<size; i++) {
+                 	fDw[i] = (float) trimmedStdev[i];
+                 }
+                 w = size/20;
+                 if(w % 2 == 0) w++;
+
+                sg = new SgFilter(w, 0, 2);
+     	        smoothDw = new float[size];
+         		sg.process(fDw, h, smoothDw);
+             	for(int k=0;k<size;k++) {
+             		stdev[k] = (double) smoothDw[k];
+             	}
+             	
                 stdev=trimmedStdev;
                 position=trimmedPos;
                 stdev=removeOutliers(stdev, 15, 2);
@@ -98,18 +92,6 @@ public class TmcCalc {
                 IJ.error("No active series identified");
                 return;
             }
-    }
-
-    /** Janela do filtro Savitzky-Golay: size/divisor, forçada a ímpar e >= 5. */
-    private static int sgWindow(int size, int divisor) {
-        int w = size / divisor;
-        if (w < 5) w = 5;
-        if (w % 2 == 0) w++;
-        if (w > size) {           // não pode exceder o nº de amostras
-            w = (size % 2 == 0) ? size - 1 : size;
-        }
-        if (w < 5) w = 5;
-        return w;
     }
 
     public void run(SeriesData seriesData) {
@@ -153,26 +135,10 @@ public class TmcCalc {
     }
 
     public Object[] segmenter(int slicenumber) {
-        // Gaussian blur (sigma=1) apenas para construir a MASCARA. Isso suaviza
-        // os furos dos cilindros de posicionamento da camara de ionizacao (ex.:
-        // phantom de CTDI) para que a segmentacao os preencha. Feito sobre uma
-        // copia em FLOAT (preserva HU negativo do ar; ShortProcessor pode
-        // distorcer valores negativos no blur). A MEDICAO de ruido continua no
-        // 'ip' ORIGINAL (nao borrado), para nao enviesar o resultado.
-        //
-        // O limiar de -50 e comparado em HU: por isso convertemos o valor do
-        // pixel borrado para HU com a calibracao, exatamente como o original
-        // fazia via ip.getValue (que consulta a tabela de calibracao do DICOM).
-        ImageProcessor ipMask = ip.convertToFloat();
-        ipMask.blurGaussian(1.0);
-
         ByteProcessor Mask = new ByteProcessor(ip.getWidth(), ip.getHeight());
         for (int y = 0; y < ip.getHeight(); y++) {
             for (int x = 0; x < ip.getWidth(); x++) {
-                double hu = (calibration != null)
-                        ? calibration.getCValue(ipMask.getf(x, y))
-                        : ipMask.getf(x, y);
-                if (hu >= -50) {
+                if (ip.getValue(x, y) >= -50) {
                     Mask.putPixel(x, y, 255);
                 } else {
                     Mask.putPixel(x, y, 0);
