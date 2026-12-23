@@ -212,15 +212,28 @@ public class AcrQcPanel {
         String rot = tag(meta, "0018,9305");
         if (isBlank(rot)) rot = tag(meta, "0018,1150");
         String pitch = tag(meta, "0018,9311");
-        String ctdi = ctdiVol(meta);
-        String dlp = dlp(meta);
+
+        // CTDIvol/DLP: da própria imagem ou, se ausentes, do Relatório de Dose
+        // do estudo (casado pelo evento de exposição).
+        String ctdi = null, dlp = null;
+        String doseSuffix = "";
+        DoseReport.DoseValues dv = DoseReport.resolve(sd);
+        if (dv != null) {
+            ctdi = dv.ctdiVol;
+            dlp = dv.dlp;
+            if (dv.fromReport) {
+                doseSuffix = dv.ambiguous
+                        ? " (relatório de dose — verificar evento)"
+                        : " (relatório de dose)";
+            }
+        }
 
         setInfo(patient + " / " + series, orDash(protocol), orDash(kernel),
                 isBlank(thick) ? "-" : thick + " mm",
                 isBlank(kvp) ? "-" : kvp + " kV", orDash(ma),
                 isBlank(rot) ? "-" : rot, orDash(pitch),
-                isBlank(ctdi) ? "-" : ctdi + " mGy",
-                isBlank(dlp) ? "-" : dlp + " mGy·cm");
+                isBlank(ctdi) ? "-" : ctdi + " mGy" + doseSuffix,
+                isBlank(dlp) ? "-" : dlp + " mGy·cm" + doseSuffix);
     }
 
     private static void setInfo(String patient, String protocol, String kernel, String thickness,
@@ -238,19 +251,7 @@ public class AcrQcPanel {
         lblDlp.setText(dlp);
     }
 
-    /** CTDIvol (0018,9345). */
-    static String ctdiVol(String meta) {
-        return DicomProcessor.getTag(meta, "0018,9345");
-    }
 
-    /**
-     * DLP: não há elemento DICOM padrão de nível superior; é reportado no RDSR.
-     * Tenta tags usadas por alguns fabricantes e retorna vazio se ausente.
-     */
-    static String dlp(String meta) {
-        String v = DicomProcessor.getTag(meta, "0018,9346"); // alguns vendors
-        return v;
-    }
 
     private static String tag(String meta, String t) { return DicomProcessor.getTag(meta, t); }
     private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }

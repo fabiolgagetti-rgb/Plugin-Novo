@@ -207,15 +207,26 @@ public class TmcPanel {
         String position = DicomProcessor.getTag(meta, "0018,5100"); // Patient Position
         String kvp = DicomProcessor.getTag(meta, "0018,0060");
         String thick = DicomProcessor.getTag(meta, "0018,0050");
-        String ctdi = DicomProcessor.getTag(meta, "0018,9345");
-        String dlp = DicomProcessor.getTag(meta, "0018,9346");
+
+        // CTDIvol/DLP: da própria imagem ou, se ausentes, do Relatório de Dose.
+        String ctdi = null, dlp = null, doseSuffix = "";
+        DoseReport.DoseValues dv = DoseReport.resolve(sd);
+        if (dv != null) {
+            ctdi = dv.ctdiVol;
+            dlp = dv.dlp;
+            if (dv.fromReport) {
+                doseSuffix = dv.ambiguous
+                        ? " (relatório de dose — verificar evento)"
+                        : " (relatório de dose)";
+            }
+        }
 
         setInfo(patient + " / " + series, protocol,
                 describePatientPosition(position),
                 isBlank(kvp) ? "-" : kvp + " kV",
                 isBlank(thick) ? "-" : thick + " mm",
-                isBlank(ctdi) ? "-" : ctdi + " mGy",
-                isBlank(dlp) ? "-" : dlp + " mGy·cm");
+                isBlank(ctdi) ? "-" : ctdi + " mGy" + doseSuffix,
+                isBlank(dlp) ? "-" : dlp + " mGy·cm" + doseSuffix);
     }
 
     /** Expande a sigla DICOM de posição do paciente (ex.: FFS -> Feet First Supine). */
