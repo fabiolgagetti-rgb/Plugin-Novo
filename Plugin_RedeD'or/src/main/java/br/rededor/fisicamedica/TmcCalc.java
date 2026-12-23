@@ -54,38 +54,41 @@ public class TmcCalc {
                 slice=trimmedSlices;
                 
                 int size = trimmedDw.length;
-                float[] fDw = new float[size];
-                for(int i=0; i<size; i++) {
-                	fDw[i] = (float) trimmedDw[i];
+                // Savitzky-Golay exige janela ÍMPAR e >= 5; se houver poucas
+                // fatias válidas (ex.: série que não é de modulação de corrente),
+                // mantém os dados sem suavizar em vez de estourar.
+                if (size >= 5) {
+                    float[] fDw = new float[size];
+                    for(int i=0; i<size; i++) {
+                        fDw[i] = (float) trimmedDw[i];
+                    }
+                    int w = sgWindow(size, 6);
+
+                    SgFilter sg = new SgFilter(w, 0, 2);
+                    float[]h = new float[size];
+                    float[] smoothDw = new float[size];
+                    sg.process(fDw, h, smoothDw);
+                    for(int k=0;k<size;k++) {
+                        Dw[k] = (double) smoothDw[k];
+                    }
+
+                    size = trimmedStdev.length;
+                    fDw= new float[size];
+                    for(int i=0; i<size; i++) {
+                        fDw[i] = (float) trimmedStdev[i];
+                    }
+                    w = sgWindow(size, 20);
+
+                    sg = new SgFilter(w, 0, 2);
+                    smoothDw = new float[size];
+                    sg.process(fDw, h, smoothDw);
+                    for(int k=0;k<size;k++) {
+                        stdev[k] = (double) smoothDw[k];
+                    }
+                } else {
+                    for (int k = 0; k < size; k++) Dw[k] = trimmedDw[k];
                 }
-                int w = size/6;
-                if(w % 2 == 0) w++;
-
-                SgFilter sg = new SgFilter(w, 0, 2);
-    	        float[]h = new float[size];
-    	        float[] smoothDw = new float[size];
-        		sg.process(fDw, h, smoothDw);
-            	for(int k=0;k<size;k++) {
-            		Dw[k] = (double) smoothDw[k];
-            	}
-            //	Dw = trimmedDw;
             	mA=trimmedMA;
-            	
-            	 size = trimmedStdev.length;
-            	 fDw= new float[size];
-                 for(int i=0; i<size; i++) {
-                 	fDw[i] = (float) trimmedStdev[i];
-                 }
-                 w = size/20;
-                 if(w % 2 == 0) w++;
-
-                sg = new SgFilter(w, 0, 2);
-     	        smoothDw = new float[size];
-         		sg.process(fDw, h, smoothDw);
-             	for(int k=0;k<size;k++) {
-             		stdev[k] = (double) smoothDw[k];
-             	}
-             	
                 stdev=trimmedStdev;
                 position=trimmedPos;
                 stdev=removeOutliers(stdev, 15, 2);
@@ -95,6 +98,18 @@ public class TmcCalc {
                 IJ.error("No active series identified");
                 return;
             }
+    }
+
+    /** Janela do filtro Savitzky-Golay: size/divisor, forçada a ímpar e >= 5. */
+    private static int sgWindow(int size, int divisor) {
+        int w = size / divisor;
+        if (w < 5) w = 5;
+        if (w % 2 == 0) w++;
+        if (w > size) {           // não pode exceder o nº de amostras
+            w = (size % 2 == 0) ? size - 1 : size;
+        }
+        if (w < 5) w = 5;
+        return w;
     }
 
     public void run(SeriesData seriesData) {

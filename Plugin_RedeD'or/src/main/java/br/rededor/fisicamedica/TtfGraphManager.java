@@ -64,6 +64,9 @@ public class TtfGraphManager {
         
         XYSeriesCollection dataset = new XYSeriesCollection();
         double maxFreq = 0.0;
+        // Garante chaves únicas: se dois insertos tiverem o mesmo material
+        // (ex.: dois "Osso"), acrescenta " #N" para não colidir no dataset.
+        java.util.Map<String, Integer> nameCount = new java.util.HashMap<>();
 
         for (int i = 0; i < selectedIDs.size(); i++) {
             Integer currentID = selectedIDs.get(i);
@@ -72,7 +75,10 @@ public class TtfGraphManager {
 
             if (yData == null || yData.length == 0) continue;
 
-            String seriesName = TtfPanel.materialName(currentID);
+            String baseName = TtfPanel.materialName(currentID);
+            int count = nameCount.getOrDefault(baseName, 0) + 1;
+            nameCount.put(baseName, count);
+            String seriesName = (count == 1) ? baseName : baseName + " #" + count;
 
             XYSeries series = new XYSeries(seriesName);
             
