@@ -87,11 +87,122 @@ public class TmcCalc {
                 position=trimmedPos;
                 stdev=removeOutliers(stdev, 15, 2);
                 stdev=removeOutliers(stdev, 15, 2);
-                
+
+                computeResults();
+
             } else {
                 IJ.error("No active series identified");
                 return;
             }
+    }
+
+    // ------------------------------------------------------------------
+    // Resultados do teste de modulacao
+    // ------------------------------------------------------------------
+
+    /** Ajuste linear de ln(mA) em funcao de Dw e coeficiente espacial. */
+    public double linSlope = Double.NaN;      // coeficiente angular de ln(mA) vs Dw
+    public double linIntercept = Double.NaN;  // coeficiente linear
+    public double linR2 = Double.NaN;         // R^2 do ajuste linear
+    public double spatialCoeffMm = Double.NaN; // distancia (mm) entre os maximos
+    public double posMaxDw = Double.NaN;       // posicao do maximo de Dw(pos)
+    public double posMaxMa = Double.NaN;       // posicao do maximo de mA(pos)
+
+    private void computeResults() {
+        linSlope = linIntercept = linR2 = Double.NaN;
+        spatialCoeffMm = posMaxDw = posMaxMa = Double.NaN;
+        if (Dw == null || mA == null || position == null) return;
+        int n = Math.min(Math.min(Dw.length, mA.length), position.length);
+        if (n < 3) return;
+
+        // --- Ajuste linear: ln(mA) = a*Dw + b ---
+        // Usa apenas pontos com mA > 0 (ln definido) e Dw/mA finitos.
+        double[] xLin = new double[n], yLin = new double[n];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (mA[i] > 0 && !Double.isNaN(Dw[i]) && !Double.isNaN(mA[i])) {
+                xLin[m] = Dw[i];
+                yLin[m] = Math.log(mA[i]);
+                m++;
+            }
+        }
+        if (m >= 2) {
+            double[] lin = linearFit(xLin, yLin, m); // [slope, intercept, r2]
+            linSlope = lin[0];
+            linIntercept = lin[1];
+            linR2 = lin[2];
+        }
+
+        // --- Coeficiente espacial: distancia entre os maximos dos ajustes
+        //     quadraticos de Dw(pos) e mA(pos) ---
+        posMaxDw = quadraticVertex(position, Dw, n);
+        posMaxMa = quadraticVertex(position, mA, n);
+        if (!Double.isNaN(posMaxDw) && !Double.isNaN(posMaxMa)) {
+            spatialCoeffMm = Math.abs(posMaxDw - posMaxMa);
+        }
+    }
+
+    /** Mínimos quadrados y = a*x + b; retorna {a, b, R^2}. */
+    private static double[] linearFit(double[] x, double[] y, int n) {
+        double sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+        for (int i = 0; i < n; i++) {
+            sx += x[i]; sy += y[i];
+            sxx += x[i] * x[i]; sxy += x[i] * y[i]; syy += y[i] * y[i];
+        }
+        double denom = n * sxx - sx * sx;
+        if (denom == 0) return new double[]{Double.NaN, Double.NaN, Double.NaN};
+        double a = (n * sxy - sx * sy) / denom;
+        double b = (sy - a * sx) / n;
+        double rNum = n * sxy - sx * sy;
+        double rDen = Math.sqrt(denom * (n * syy - sy * sy));
+        double r2 = (rDen == 0) ? Double.NaN : (rNum / rDen) * (rNum / rDen);
+        return new double[]{a, b, r2};
+    }
+
+    /**
+     * Ajusta y = a*x^2 + b*x + c e retorna a posicao x do vertice (-b/2a), que
+     * é o máximo quando a < 0. NaN se o ajuste for inválido ou não for máximo.
+     */
+    private static double quadraticVertex(double[] x, double[] y, int n) {
+        // Monta o sistema normal 3x3 para ajuste quadratico por minimos quadrados.
+        double s0 = n, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        double t0 = 0, t1 = 0, t2 = 0;
+        for (int i = 0; i < n; i++) {
+            double xi = x[i], yi = y[i];
+            double xi2 = xi * xi;
+            s1 += xi; s2 += xi2; s3 += xi2 * xi; s4 += xi2 * xi2;
+            t0 += yi; t1 += xi * yi; t2 += xi2 * yi;
+        }
+        // Resolve [[s4 s3 s2],[s3 s2 s1],[s2 s1 s0]] * [a b c]^T = [t2 t1 t0]^T
+        double[][] A = {{s4, s3, s2}, {s3, s2, s1}, {s2, s1, s0}};
+        double[] B = {t2, t1, t0};
+        double[] coef = solve3(A, B);
+        if (coef == null) return Double.NaN;
+        double a = coef[0], b = coef[1];
+        if (a >= 0) return Double.NaN;   // concavidade para cima: nao ha maximo
+        return -b / (2 * a);
+    }
+
+    /** Resolve um sistema linear 3x3 por eliminação de Gauss; null se singular. */
+    private static double[] solve3(double[][] A, double[] B) {
+        double[][] M = {
+            {A[0][0], A[0][1], A[0][2], B[0]},
+            {A[1][0], A[1][1], A[1][2], B[1]},
+            {A[2][0], A[2][1], A[2][2], B[2]}
+        };
+        for (int col = 0; col < 3; col++) {
+            int piv = col;
+            for (int r = col + 1; r < 3; r++)
+                if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+            if (Math.abs(M[piv][col]) < 1e-12) return null;
+            double[] tmp = M[col]; M[col] = M[piv]; M[piv] = tmp;
+            for (int r = 0; r < 3; r++) {
+                if (r == col) continue;
+                double f = M[r][col] / M[col][col];
+                for (int c = col; c < 4; c++) M[r][c] -= f * M[col][c];
+            }
+        }
+        return new double[]{M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]};
     }
 
     public void run(SeriesData seriesData) {

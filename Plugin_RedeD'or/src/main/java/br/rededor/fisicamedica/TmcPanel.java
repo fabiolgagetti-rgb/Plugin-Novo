@@ -31,6 +31,8 @@ public class TmcPanel {
 
     private static javax.swing.JLabel lblPatient, lblProtocol, lblPosition, lblKvp, lblThickness,
             lblCtdi, lblDlp;
+    private static javax.swing.JLabel resultLabel;
+    private static JButton tableButton;
 
     public static JPanel create() {
         JPanel rightSidePanel = new JPanel(new GridBagLayout());
@@ -48,7 +50,16 @@ public class TmcPanel {
         panel.setMinimumSize(paramsSize);
         panel.setPreferredSize(paramsSize);
 
+        // Lado direito: resultados em texto (acima) + gráfico (abaixo), como no NPS.
         chartPanel = TmcGraphManager.createChartPanel();
+        chartPanel.setMinimumSize(new Dimension(600, 480));
+        resultLabel = new javax.swing.JLabel(resultText(null));
+        resultLabel.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 13));
+        resultLabel.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+
+        JPanel rightSide = new JPanel(new java.awt.BorderLayout(0, 4));
+        rightSide.add(resultLabel, java.awt.BorderLayout.NORTH);
+        rightSide.add(chartPanel, java.awt.BorderLayout.CENTER);
 
         gbc.gridx = 0;
         gbc.gridy = 0;
@@ -62,8 +73,7 @@ public class TmcPanel {
         gbc.weightx = 1.0;
         gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
-        chartPanel.setMinimumSize(new Dimension(600, 500));
-        rightSidePanel.add(chartPanel, gbc);
+        rightSidePanel.add(rightSide, gbc);
 
         return rightSidePanel;
     }
@@ -82,21 +92,19 @@ public class TmcPanel {
 
         JButton refreshButton = new JButton("Atualizar informações");
         JButton calculateButton = new JButton("Calcular");
+        tableButton = new JButton("Tabela de dados");
+        tableButton.setEnabled(false);
         JPanel buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 6, 0));
         buttons.add(refreshButton);
         buttons.add(calculateButton);
+        buttons.add(tableButton);
         gbc.gridx = 0;
         gbc.gridy = 1;
         gbc.anchor = GridBagConstraints.CENTER;
         panel.add(buttons, gbc);
-        refreshButton.addActionListener(e -> refreshDicomInfo());
 
-        double[] array = {0};
-        TmcTabelaDadosPanel tabelaPanel = new TmcTabelaDadosPanel(array, array, array, array);
-        gbc.gridx = 0;
-        gbc.gridy = 2;
-        gbc.anchor = GridBagConstraints.NORTHWEST;
-        panel.add(tabelaPanel, gbc);
+        refreshButton.addActionListener(e -> refreshDicomInfo());
+        tableButton.addActionListener(e -> openDataTable());
         refreshDicomInfo();
         panel.revalidate();
         panel.repaint();
@@ -106,13 +114,42 @@ public class TmcPanel {
                 tmcCalc.run();
                 updateResults();
                 refreshDicomInfo();
-                tabelaPanel.updateData(tmcCalc.position, tmcCalc.Dw, tmcCalc.mA, tmcCalc.stdev);
+                boolean hasData = tmcCalc.Dw != null && tmcCalc.Dw.length > 0;
+                tableButton.setEnabled(hasData);
+                if (resultLabel != null) resultLabel.setText(resultText(tmcCalc));
                 panel.revalidate();
                 panel.repaint();
             } catch (NumberFormatException ex) {
                 IJ.error("Não foi possível calcular.");
             }
         });
+    }
+
+    /** Abre a tabela de dados numa janela separada (como na aba TTF). */
+    private static void openDataTable() {
+        if (tmcCalc.position == null || tmcCalc.position.length == 0) {
+            IJ.error("Rode o cálculo primeiro.");
+            return;
+        }
+        String[] cols = {"Posição (mm)", "Dw (cm)", "mA", "Ruído (SD)"};
+        java.util.List<double[]> data = java.util.Arrays.asList(
+                tmcCalc.position, tmcCalc.Dw, tmcCalc.mA, tmcCalc.stdev);
+        DataTableFrame frame = new DataTableFrame("Modulação de Corrente - Dados", cols, data);
+        frame.setVisible(true);
+    }
+
+    /** Texto dos resultados do teste de modulação, exibido acima do gráfico. */
+    private static String resultText(TmcCalc c) {
+        if (c == null || Double.isNaN(c.linSlope)) {
+            return "<html><b>ln(mA) × Dw:</b> coef. angular: - &nbsp;|&nbsp; coef. linear: - "
+                    + "&nbsp;|&nbsp; R²: - &nbsp;&nbsp;||&nbsp;&nbsp; <b>Coef. espacial:</b> -</html>";
+        }
+        return String.format(java.util.Locale.US,
+                "<html><b>ln(mA) × Dw:</b> coef. angular: %.4f &nbsp;|&nbsp; coef. linear: %.4f "
+                + "&nbsp;|&nbsp; R²: %.4f &nbsp;&nbsp;||&nbsp;&nbsp; <b>Coef. espacial:</b> %s</html>",
+                c.linSlope, c.linIntercept, c.linR2,
+                Double.isNaN(c.spatialCoeffMm) ? "-"
+                        : String.format(java.util.Locale.US, "%.2f mm", c.spatialCoeffMm));
     }
 
     // ------------------------------------------------------------------
