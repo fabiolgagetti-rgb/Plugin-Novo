@@ -59,6 +59,7 @@ public class TtfPanel {
 
         JPanel params = new JPanel(new GridBagLayout());
         params.setPreferredSize(new Dimension(350, 320));
+        params.setMinimumSize(new Dimension(350, 320)); // não encolhe
         params.setBorder(BorderFactory.createTitledBorder("Parâmetros da TTF"));
         
         GridBagConstraints pGBC = new GridBagConstraints();
@@ -114,7 +115,7 @@ public class TtfPanel {
         pGBC.weighty = 1.0; 
         params.add(Box.createVerticalGlue(), pGBC);
 
-        g.gridx = 0; g.gridy = 0; g.weightx = 0.3; g.weighty = 1.0;
+        g.gridx = 0; g.gridy = 0; g.weightx = 0.0; g.weighty = 1.0;
         root.add(params, g);
         
         JPanel results = new JPanel(new GridBagLayout());
@@ -147,7 +148,7 @@ public class TtfPanel {
         rGBC.gridy = 2; rGBC.fill = GridBagConstraints.BOTH; rGBC.weighty = 1.0; 
         results.add(chartPanel, rGBC);
 
-        g.gridx = 1; g.gridy = 0; g.weightx = 0.7; g.weighty = 1.0;
+        g.gridx = 1; g.gridy = 0; g.weightx = 1.0; g.weighty = 1.0;
         root.add(results, g);
 
         detectButton.addActionListener(e -> detectInserts());

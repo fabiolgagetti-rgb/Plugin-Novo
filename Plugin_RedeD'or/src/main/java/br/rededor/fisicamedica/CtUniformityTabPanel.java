@@ -183,14 +183,12 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         AcrTolerances.Status stUni = AcrTolerances.evalUniformity(r.maxUniformityDiff);
         uDiffLine.setText(String.format(
                 "<html><b>Maior diferença (centro-periferia):</b> %s "
-                + "&nbsp;<font color='#787E88'>(tol. IN 93: ≤ %.1f HU)</font> &nbsp;&ndash;&nbsp; <b>%s</b></html>",
+                + "&nbsp;<font color='#787E88'>(≤ %.1f HU)</font> &nbsp;&ndash;&nbsp; <b>%s</b></html>",
                 fmt(r.maxUniformityDiff, "HU"), AcrTolerances.UNIFORMITY_MAX_DIFF_HU, stUni.label));
         uDiffLine.setForeground(statusColor(stUni));
 
         noiseLine.setText(String.format(
-                "<html><b>Ruído (SD do centro):</b> %s "
-                + "&nbsp;<font color='#787E88'>(sem limite único na IN 93)</font></html>",
-                fmt(r.noise, "HU")));
+                "<html><b>Ruído (SD do centro):</b> %s</html>", fmt(r.noise, "HU")));
         noiseLine.setForeground(UiKit.TEXT);
 
         statusLabel.setText("");

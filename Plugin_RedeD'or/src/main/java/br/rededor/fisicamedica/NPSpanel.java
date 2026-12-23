@@ -67,89 +67,38 @@ public class NPSpanel {
         gbc.insets = new Insets(6, 6, 6, 6);
         gbc.fill = GridBagConstraints.BOTH;
 
-        JPanel params = new JPanel(new GridBagLayout());
+        // Painel de parâmetros montado em linhas (cada rótulo "cola" no seu
+        // campo), empilhadas verticalmente. Evita o estiramento de colunas do
+        // GridBag que deixava os campos espremidos e com folga após o rótulo.
+        JPanel params = new JPanel();
+        params.setLayout(new javax.swing.BoxLayout(params, javax.swing.BoxLayout.Y_AXIS));
         params.setBorder(BorderFactory.createTitledBorder("Parâmetros do NPS"));
 
-        // Constraints próprias do painel de parâmetros (campos com largura
-        // natural, rótulos à esquerda), como na aba TTF.
-        GridBagConstraints p = new GridBagConstraints();
-        p.insets = new Insets(4, 5, 4, 5);
-        p.anchor = GridBagConstraints.WEST;
-        p.fill = GridBagConstraints.NONE;
-
-        int row = 0;
-
-        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
-        params.add(new JLabel("Fatia inicial:"), p);
         startSliceField = new JTextField("1", 4);
-        p.gridx = 1; p.gridy = row;
-        params.add(startSliceField, p);
-
-        p.gridx = 2; p.gridy = row;
-        params.add(new JLabel("Fatia final:"), p);
         endSliceField = new JTextField("1", 4);
-        p.gridx = 3; p.gridy = row;
-        params.add(endSliceField, p);
-        // Campo interno (nao exibido) mantido por compatibilidade.
-        slicesField = new JTextField("1", 10);
-        row++;
-        
-        p.gridx = 0; p.gridy = row; p.gridwidth = 2;
-        params.add(new JLabel("Posicionamento das ROIs:"), p);
+        slicesField = new JTextField("1", 10); // interno (não exibido)
         positioningCombo = new JComboBox<>(new String[]{"Automático", "Manual"});
-        p.gridx = 2; p.gridy = row; p.gridwidth = 2;
-        params.add(positioningCombo, p);
-        row++;
-
+        recordPixelSizeField = new JTextField("64", 4);
+        recordNumberField = new JTextField("12", 4);
+        recordRadiusField = new JTextField("64", 4);
+        detrendCheck = new JCheckBox("Detrend com polinômio de 2ª ordem", true);
         btnAddRoi = new JButton("Adicionar ROI atual");
         btnClearRois = new JButton("Limpar todas");
         lblRoiCount = new JLabel("ROIs: 0");
         btnAddRoi.setEnabled(false);
         btnClearRois.setEnabled(false);
-
-        p.gridx = 0; p.gridy = row; p.gridwidth = 2;
-        params.add(btnAddRoi, p);
-        p.gridx = 2; p.gridy = row; p.gridwidth = 1;
-        params.add(btnClearRois, p);
-        p.gridx = 3; p.gridy = row; p.gridwidth = 1;
-        params.add(lblRoiCount, p);
-        row++; 
-
-        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
-        params.add(new JLabel("Tamanho da ROI (px):"), p);
-        recordPixelSizeField = new JTextField("64", 4);
-        p.gridx = 1; p.gridy = row;
-        params.add(recordPixelSizeField, p);
-
-        p.gridx = 2; p.gridy = row;
-        params.add(new JLabel("N. de ROIs:"), p);
-        recordNumberField = new JTextField("12", 4);
-        p.gridx = 3; p.gridy = row;
-        params.add(recordNumberField, p);
-        row++;
-        
-        p.gridx = 0; p.gridy = row; p.gridwidth = 1;
-        params.add(new JLabel("Raio de distribuição (px):"), p);
-        recordRadiusField = new JTextField("64", 4);
-        p.gridx = 1; p.gridy = row;
-        params.add(recordRadiusField, p);
-        row++;
-
-        detrendCheck = new JCheckBox("Detrend com polinômio de 2ª ordem", true);
-        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
-        params.add(detrendCheck, p);
-        row++;
-
         JButton calcBtn = new JButton("Analisar");
-        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
-        p.anchor = GridBagConstraints.CENTER;
-        params.add(calcBtn, p);
-        row++;
 
-        // Empurra os parâmetros para o topo.
-        p.gridx = 0; p.gridy = row; p.gridwidth = 4;
-        p.weighty = 1.0; p.fill = GridBagConstraints.VERTICAL;
-        params.add(Box.createVerticalGlue(), p);
+        params.add(paramRow(new JLabel("Fatia inicial:"), startSliceField,
+                new JLabel("   Fatia final:"), endSliceField));
+        params.add(paramRow(new JLabel("Posicionamento das ROIs:"), positioningCombo));
+        params.add(paramRow(btnAddRoi, btnClearRois, lblRoiCount));
+        params.add(paramRow(new JLabel("Tamanho da ROI (px):"), recordPixelSizeField,
+                new JLabel("   N. de ROIs:"), recordNumberField));
+        params.add(paramRow(new JLabel("Raio de distribuição (px):"), recordRadiusField));
+        params.add(paramRow(detrendCheck));
+        params.add(paramRow(calcBtn));
+        params.add(Box.createVerticalGlue());
 
         positioningCombo.addActionListener(e -> {
             boolean isManual = "Manual".equals(positioningCombo.getSelectedItem());
@@ -226,13 +175,20 @@ public class NPSpanel {
         g.insets = new Insets(8, 8, 8, 8);
         g.fill = GridBagConstraints.BOTH;
 
+        // O painel de parâmetros tem tamanho mínimo e preferido fixos, para a
+        // interface aparecer sempre completa (sem espremer os campos). Não
+        // recebe peso horizontal: a folga vai toda para o gráfico (resultados).
+        java.awt.Dimension paramsSize = new java.awt.Dimension(330, 360);
+        params.setMinimumSize(paramsSize);
+        params.setPreferredSize(paramsSize);
+
         g.gridx = 0; g.gridy = 0; 
-        g.weightx = 0.42; 
+        g.weightx = 0.0; 
         g.weighty = 1.0;
         root.add(params, g);
 
         g.gridx = 1; g.gridy = 0; 
-        g.weightx = 0.58;
+        g.weightx = 1.0;
         g.weighty = 1.0;
         root.add(results, g);
 
@@ -266,6 +222,14 @@ public class NPSpanel {
                         + "   |   Freq. de pico: %s cy/mm   |   Freq. média: %s cy/mm",
                 DF.format(variance), DF.format(integrated),
                 DF.format(peakFreq), DF.format(meanFreq)));
+    }
+
+    /** Linha de parâmetros alinhada à esquerda, com os componentes colados. */
+    private static JPanel paramRow(java.awt.Component... comps) {
+        JPanel row = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 2));
+        row.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+        for (java.awt.Component c : comps) row.add(c);
+        return row;
     }
 
     private static void toggleManualControls(boolean isManual) {
