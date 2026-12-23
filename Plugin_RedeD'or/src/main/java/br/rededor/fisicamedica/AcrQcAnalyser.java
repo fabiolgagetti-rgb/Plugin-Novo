@@ -1358,6 +1358,49 @@ public class AcrQcAnalyser {
         return r;
     }
 
+    /**
+     * Reanalisa a exatidao do numero de CT numa fatia especifica (Modulo 1).
+     * Mede tambem o ar externo numa fatia fora do phantom.
+     * @param slice fatia a usar; se &lt;= 0, usa o centro do Modulo 1.
+     */
+    public static AcrQcResult reanalyzeCtNumbers(SeriesData sd, int slice) {
+        AcrQcResult r = new AcrQcResult();
+        if (sd == null || sd.getFiles().isEmpty()) { r.message = "Nenhuma serie ativa."; return r; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { r.message = "Nao foi possivel carregar a serie."; return r; }
+
+        PhantomGeometry g = resolveGeometry(sd);
+        if (!g.ok) { r.message = g.message; return r; }
+
+        r.phantomStart = g.phantomStart;
+        r.phantomEnd = g.phantomEnd;
+        r.mod1Center = (slice > 0) ? slice : g.mod1Center;
+        measureCtNumbers(ls, r, g.insertSlices);
+        r.found = true;
+        return r;
+    }
+
+    /**
+     * Reanalisa a uniformidade e o ruido numa fatia especifica (Modulo 3).
+     * @param slice fatia a usar; se &lt;= 0, usa o centro do modulo uniforme.
+     */
+    public static AcrQcResult reanalyzeUniformity(SeriesData sd, int slice) {
+        AcrQcResult r = new AcrQcResult();
+        if (sd == null || sd.getFiles().isEmpty()) { r.message = "Nenhuma serie ativa."; return r; }
+        LoadedSeries ls = loadSeries(sd);
+        if (ls.stack.getSize() == 0) { r.message = "Nao foi possivel carregar a serie."; return r; }
+
+        PhantomGeometry g = resolveGeometry(sd);
+        if (!g.ok) { r.message = g.message; return r; }
+
+        int use = (slice > 0) ? slice : g.uniformCenter;
+        if (use < 1) use = g.mod1Center;
+        r.uniformitySlice = use;
+        measureUniformity(ls, r, use);
+        r.found = true;
+        return r;
+    }
+
     // Margem de seguranca (mm) para afastar as fatias de NPS das INTERFACES
     // entre modulos do phantom. Cada modulo do ACR tem 40mm; proximo das
     // interfaces ha volume parcial do modulo vizinho (ex.: beads) que contamina
