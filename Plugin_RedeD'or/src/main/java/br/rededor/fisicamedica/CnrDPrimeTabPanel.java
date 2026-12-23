@@ -139,7 +139,7 @@ public class CnrDPrimeTabPanel implements AcrResults.Listener {
         }
         cnrLabel.setText(String.format(java.util.Locale.US,
                 "<html>Fatia: %s &nbsp;|&nbsp; Sinal (massa): %s &nbsp;|&nbsp; Fundo: %s &nbsp;|&nbsp; "
-                + "<b>CNR: %s</b> &nbsp;|&nbsp; Tolerância: sem limite (IN 93)</html>",
+                + "<b>CNR: %s</b></html>",
                 qc.lowContrastSlice > 0 ? String.valueOf(qc.lowContrastSlice) : "-",
                 measure(qc.lcSignal), measure(qc.lcBackground),
                 Double.isNaN(qc.cnr) ? "N/A"

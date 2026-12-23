@@ -178,7 +178,7 @@ public class SliceThicknessTabPanel implements AcrResults.Listener {
         resultLabel.setText(String.format(java.util.Locale.US,
                 "<html>Fatia: %s &nbsp;|&nbsp; Nominal (DICOM): %s &nbsp;|&nbsp; "
                 + "Medida sup.: %s &nbsp;|&nbsp; Medida inf.: %s &nbsp;|&nbsp; "
-                + "Média: %s &nbsp;|&nbsp; Tolerância IN 93: %s &nbsp;|&nbsp; "
+                + "Média: %s &nbsp;|&nbsp; Tolerância: %s &nbsp;|&nbsp; "
                 + "<b>%s</b></html>",
                 qc.mod1Center > 0 ? String.valueOf(qc.mod1Center) : "-",
                 fmt(qc.sliceThicknessDicom, "mm"),

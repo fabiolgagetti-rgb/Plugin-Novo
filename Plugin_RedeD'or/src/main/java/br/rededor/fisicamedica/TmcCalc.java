@@ -155,16 +155,24 @@ public class TmcCalc {
     public Object[] segmenter(int slicenumber) {
         // Gaussian blur (sigma=1) apenas para construir a MASCARA. Isso suaviza
         // os furos dos cilindros de posicionamento da camara de ionizacao (ex.:
-        // phantom de CTDI) para que a segmentacao os preencha. A MEDICAO de
-        // ruido continua sendo feita no 'ip' ORIGINAL (nao borrado), para nao
-        // enviesar o resultado.
-        ImageProcessor ipMask = ip.duplicate();
+        // phantom de CTDI) para que a segmentacao os preencha. Feito sobre uma
+        // copia em FLOAT (preserva HU negativo do ar; ShortProcessor pode
+        // distorcer valores negativos no blur). A MEDICAO de ruido continua no
+        // 'ip' ORIGINAL (nao borrado), para nao enviesar o resultado.
+        //
+        // O limiar de -50 e comparado em HU: por isso convertemos o valor do
+        // pixel borrado para HU com a calibracao, exatamente como o original
+        // fazia via ip.getValue (que consulta a tabela de calibracao do DICOM).
+        ImageProcessor ipMask = ip.convertToFloat();
         ipMask.blurGaussian(1.0);
 
-        ByteProcessor Mask = new ByteProcessor(ipMask.getWidth(), ipMask.getHeight());
-        for (int y = 0; y < ipMask.getHeight(); y++) {
-            for (int x = 0; x < ipMask.getWidth(); x++) {
-                if (ipMask.getValue(x, y) >= -50) {
+        ByteProcessor Mask = new ByteProcessor(ip.getWidth(), ip.getHeight());
+        for (int y = 0; y < ip.getHeight(); y++) {
+            for (int x = 0; x < ip.getWidth(); x++) {
+                double hu = (calibration != null)
+                        ? calibration.getCValue(ipMask.getf(x, y))
+                        : ipMask.getf(x, y);
+                if (hu >= -50) {
                     Mask.putPixel(x, y, 255);
                 } else {
                     Mask.putPixel(x, y, 0);

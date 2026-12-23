@@ -64,10 +64,13 @@ final class AcrTolerances {
                 ? Status.CONFORME : Status.NAO_CONFORME;
     }
 
-    /** Espessura de corte: desvio absoluto aceitável vs. nominal (mm). */
-    static final double SLICE_THICKNESS_TOL_MM = 0.5;
-    /** Para cortes finos (< 2 mm) a IN 93 admite desvio relativo de ±50%. */
-    static final double SLICE_THICKNESS_THIN_MM = 2.0;
+    /**
+     * Espessura de corte (IN 93):
+     *  - nominal &gt; 2 mm: desvio absoluto aceitável ≤ 1 mm;
+     *  - nominal ≤ 2 mm: desvio relativo aceitável ≤ 50% da nominal.
+     */
+    static final double SLICE_THICKNESS_TOL_MM = 1.0;
+    static final double SLICE_THICKNESS_THIN_MM = 2.0;   // limite "fino" (inclusive)
     static final double SLICE_THICKNESS_THIN_REL = 0.50;
 
     // ------------------------------------------------------------------
@@ -88,7 +91,7 @@ final class AcrTolerances {
 
     static Status evalSliceThickness(double measuredMm, double nominalMm) {
         if (Double.isNaN(measuredMm) || Double.isNaN(nominalMm)) return Status.INDISPONIVEL;
-        double tol = (nominalMm < SLICE_THICKNESS_THIN_MM)
+        double tol = (nominalMm <= SLICE_THICKNESS_THIN_MM)
                 ? nominalMm * SLICE_THICKNESS_THIN_REL
                 : SLICE_THICKNESS_TOL_MM;
         return Math.abs(measuredMm - nominalMm) <= tol
@@ -97,11 +100,11 @@ final class AcrTolerances {
 
     /** Descrição textual da tolerância de espessura de corte para o nominal dado. */
     static String sliceThicknessToleranceText(double nominalMm) {
-        if (Double.isNaN(nominalMm)) return "±0,5 mm";
-        if (nominalMm < SLICE_THICKNESS_THIN_MM) {
+        if (Double.isNaN(nominalMm)) return "±1 mm";
+        if (nominalMm <= SLICE_THICKNESS_THIN_MM) {
             return String.format(Locale.US, "±%.0f%% (%.2f mm)",
                     SLICE_THICKNESS_THIN_REL * 100, nominalMm * SLICE_THICKNESS_THIN_REL);
         }
-        return "±0,5 mm";
+        return "±1 mm";
     }
 }
