@@ -454,11 +454,15 @@ public class DetectabilityIndexPanel {
         NPSModel npsModel = new NPSModel();
         
         double[][] expandedNps2D = expandNpsToSize(nps2D, matrizSize);
+        // Duas realizacoes de ruido INDEPENDENTES (mesma NPS, fases aleatorias
+        // distintas): uma para a imagem "so ruido" e outra para a composta
+        // "Tarefa*TTF + NPS", para que nao compartilhem a mesma textura.
         ImageProcessor ipRuido = npsModel.texturedNoiseIP(expandedNps2D, pixelSize);
-        
+        ImageProcessor ipRuidoComposta = npsModel.texturedNoiseIP(expandedNps2D, pixelSize);
+
         FloatProcessor ipFinal = (FloatProcessor) ipMtf.duplicate();
         for (int i = 0; i < ipFinal.getPixelCount(); i++) {
-            ipFinal.setf(i, ipFinal.getf(i) + ipRuido.getf(i));
+            ipFinal.setf(i, ipFinal.getf(i) + ipRuidoComposta.getf(i));
         }
 
         ImageStack stack = new ImageStack(matrizSize, matrizSize);

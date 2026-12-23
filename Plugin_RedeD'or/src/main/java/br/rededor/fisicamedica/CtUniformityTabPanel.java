@@ -36,6 +36,9 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
     private JLabel noiseLine;
     private JLabel statusLabel;
 
+    private javax.swing.JTextField ctSliceField, uSliceField;
+    private javax.swing.JButton ctAnalyzeBtn, uAnalyzeBtn;
+
     public static JPanel create() {
         instance = new CtUniformityTabPanel();
         AcrResults.addListener(instance);
@@ -65,6 +68,15 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
     private JPanel buildCt() {
         JPanel section = UiKit.section("Exatidão do número de CT (referência ACR 2017 vs. medido)");
         ctSliceLabel = UiKit.muted("Fatia analisada: -");
+
+        ctSliceField = new javax.swing.JTextField("", 6);
+        ctAnalyzeBtn = new javax.swing.JButton("Analisar");
+        ctAnalyzeBtn.addActionListener(e -> analyzeCt());
+        JPanel ctParams = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 8, 2));
+        ctParams.setBackground(UiKit.BG);
+        ctParams.add(bold("Fatia:"));
+        ctParams.add(ctSliceField);
+        ctParams.add(ctAnalyzeBtn);
 
         String[] cols = {"Material", "Esperado (ACR 2017)", "Intervalo aceitável",
                 "Medido", "SD", "Conformidade"};
@@ -99,9 +111,17 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         tableHolder.setBackground(UiKit.BG);
         tableHolder.add(sp);
 
+        JPanel ctTop = new JPanel();
+        ctTop.setLayout(new BoxLayout(ctTop, BoxLayout.Y_AXIS));
+        ctTop.setBackground(UiKit.BG);
+        ctParams.setAlignmentX(Component.LEFT_ALIGNMENT);
+        ctSliceLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        ctTop.add(ctParams);
+        ctTop.add(ctSliceLabel);
+
         JPanel wrap = new JPanel(new BorderLayout(0, 6));
         wrap.setBackground(UiKit.BG);
-        wrap.add(ctSliceLabel, BorderLayout.NORTH);
+        wrap.add(ctTop, BorderLayout.NORTH);
         wrap.add(tableHolder, BorderLayout.CENTER);
         section.add(wrap, BorderLayout.CENTER);
         return section;
@@ -115,6 +135,15 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         JPanel section = UiKit.section("Uniformidade e ruído");
         uSliceLabel = UiKit.muted("Fatia analisada: -");
 
+        uSliceField = new javax.swing.JTextField("", 6);
+        uAnalyzeBtn = new javax.swing.JButton("Analisar");
+        uAnalyzeBtn.addActionListener(e -> analyzeUniformity());
+        JPanel uParams = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 8, 2));
+        uParams.setBackground(UiKit.BG);
+        uParams.add(bold("Fatia:"));
+        uParams.add(uSliceField);
+        uParams.add(uAnalyzeBtn);
+
         uLines = new JLabel[5];
         for (int i = 0; i < uLines.length; i++) uLines[i] = line();
         uDiffLine = line();
@@ -123,6 +152,8 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         JPanel lines = new JPanel();
         lines.setLayout(new BoxLayout(lines, BoxLayout.Y_AXIS));
         lines.setBackground(UiKit.BG);
+        uParams.setAlignmentX(Component.LEFT_ALIGNMENT);
+        lines.add(uParams);
         lines.add(uSliceLabel);
         lines.add(javax.swing.Box.createVerticalStrut(4));
         for (JLabel l : uLines) { l.setAlignmentX(Component.LEFT_ALIGNMENT); lines.add(l); }
@@ -162,6 +193,18 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
             return;
         }
 
+        if (r.ctSlice > 0 && ctSliceField.getText().trim().isEmpty())
+            ctSliceField.setText(String.valueOf(r.ctSlice));
+        if (r.uniformitySlice > 0 && uSliceField.getText().trim().isEmpty())
+            uSliceField.setText(String.valueOf(r.uniformitySlice));
+
+        displayCt(r);
+        displayUniformity(r);
+        statusLabel.setText("");
+    }
+
+    /** Preenche a tabela/rotulo de número de CT a partir de um resultado. */
+    private void displayCt(AcrQcAnalyser.AcrQcResult r) {
         ctSliceLabel.setText("Fatia analisada: " + r.ctSlice
                 + (r.airOutSlice > 0 ? "   |   Ar externo: fatia " + r.airOutSlice : ""));
         ctModel.setRowCount(0);
@@ -172,7 +215,10 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         addCtRow(AcrTolerances.AIR,     r.airIn);          // ar DENTRO do phantom (Módulo 1)
         addCtRow(AcrTolerances.AIR,     "Ar (externo)", r.airOut); // ar FORA do phantom
         resizeColumns();
+    }
 
+    /** Preenche os rótulos de uniformidade/ruído a partir de um resultado. */
+    private void displayUniformity(AcrQcAnalyser.AcrQcResult r) {
         uSliceLabel.setText("Fatia analisada: " + r.uniformitySlice);
         uLines[0].setText(uniformityText(r.uCenter));
         uLines[1].setText(uniformityText(r.uTop));
@@ -190,8 +236,116 @@ public class CtUniformityTabPanel implements AcrResults.Listener {
         noiseLine.setText(String.format(
                 "<html><b>Ruído (SD do centro):</b> %s</html>", fmt(r.noise, "HU")));
         noiseLine.setForeground(UiKit.TEXT);
+    }
 
-        statusLabel.setText("");
+    // ------------------------------------------------------------------
+    // Reanálise por fatia escolhida
+    // ------------------------------------------------------------------
+
+    private void analyzeCt() {
+        final SeriesData sd = AcrResults.series() != null
+                ? AcrResults.series() : ImageOpener.getActiveSeriesData();
+        if (sd == null || sd.getFiles().isEmpty()) { setStatus("Nenhuma série ativa.", UiKit.ERR); return; }
+        final int slice = parseSlice(ctSliceField);
+        if (slice == Integer.MIN_VALUE) { setStatus("Fatia inválida.", UiKit.ERR); return; }
+
+        ctAnalyzeBtn.setEnabled(false);
+        setStatus("Analisando número de CT...", UiKit.ACCENT);
+        new javax.swing.SwingWorker<AcrQcAnalyser.AcrQcResult, Void>() {
+            @Override protected AcrQcAnalyser.AcrQcResult doInBackground() {
+                return AcrQcAnalyser.reanalyzeCtNumbers(sd, slice);
+            }
+            @Override protected void done() {
+                try {
+                    AcrQcAnalyser.AcrQcResult res = get();
+                    if (res == null || !res.found) {
+                        setStatus("Falha: " + (res == null ? "sem resultado" : res.message), UiKit.ERR);
+                        return;
+                    }
+                    AcrQcAnalyser.AcrQcResult shared = AcrResults.qc();
+                    if (shared != null) {
+                        shared.ctSlice = res.ctSlice;
+                        shared.water = res.water; shared.poly = res.poly;
+                        shared.acrylic = res.acrylic; shared.bone = res.bone;
+                        shared.airIn = res.airIn; shared.airOut = res.airOut;
+                        shared.airOutSlice = res.airOutSlice;
+                    }
+                    displayCt(res);
+                    republishRois("CT", res);
+                    setStatus("", UiKit.OK);
+                } catch (Exception ex) {
+                    setStatus("Erro: " + ex.getMessage(), UiKit.ERR);
+                } finally {
+                    ctAnalyzeBtn.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    private void analyzeUniformity() {
+        final SeriesData sd = AcrResults.series() != null
+                ? AcrResults.series() : ImageOpener.getActiveSeriesData();
+        if (sd == null || sd.getFiles().isEmpty()) { setStatus("Nenhuma série ativa.", UiKit.ERR); return; }
+        final int slice = parseSlice(uSliceField);
+        if (slice == Integer.MIN_VALUE) { setStatus("Fatia inválida.", UiKit.ERR); return; }
+
+        uAnalyzeBtn.setEnabled(false);
+        setStatus("Analisando uniformidade...", UiKit.ACCENT);
+        new javax.swing.SwingWorker<AcrQcAnalyser.AcrQcResult, Void>() {
+            @Override protected AcrQcAnalyser.AcrQcResult doInBackground() {
+                return AcrQcAnalyser.reanalyzeUniformity(sd, slice);
+            }
+            @Override protected void done() {
+                try {
+                    AcrQcAnalyser.AcrQcResult res = get();
+                    if (res == null || !res.found) {
+                        setStatus("Falha: " + (res == null ? "sem resultado" : res.message), UiKit.ERR);
+                        return;
+                    }
+                    AcrQcAnalyser.AcrQcResult shared = AcrResults.qc();
+                    if (shared != null) {
+                        shared.uniformitySlice = res.uniformitySlice;
+                        shared.uCenter = res.uCenter; shared.uTop = res.uTop;
+                        shared.uBottom = res.uBottom; shared.uLeft = res.uLeft;
+                        shared.uRight = res.uRight;
+                        shared.maxUniformityDiff = res.maxUniformityDiff;
+                        shared.noise = res.noise;
+                    }
+                    displayUniformity(res);
+                    republishRois("Uniformidade", res);
+                    setStatus("", UiKit.OK);
+                } catch (Exception ex) {
+                    setStatus("Erro: " + ex.getMessage(), UiKit.ERR);
+                } finally {
+                    uAnalyzeBtn.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    private static void republishRois(String marker, AcrQcAnalyser.AcrQcResult res) {
+        RoiPublisher.removeByTestMarker(marker);
+        RoiPublisher.publish(
+                AcrResults.image() != null ? AcrResults.image() : ImageOpener.getActiveImagePlus(),
+                res.rois);
+    }
+
+    private static int parseSlice(javax.swing.JTextField f) {
+        String t = f.getText().trim();
+        if (t.isEmpty()) return -1;
+        try { return Integer.parseInt(t); } catch (Exception e) { return Integer.MIN_VALUE; }
+    }
+
+    private void setStatus(String text, Color color) {
+        statusLabel.setText(text);
+        statusLabel.setForeground(color);
+    }
+
+    private static JLabel bold(String s) {
+        JLabel l = new JLabel(s);
+        l.setFont(UiKit.LABEL_BOLD);
+        l.setForeground(UiKit.TEXT);
+        return l;
     }
 
     private void addCtRow(AcrTolerances.CtRef ref, AcrQcAnalyser.Measure m) {

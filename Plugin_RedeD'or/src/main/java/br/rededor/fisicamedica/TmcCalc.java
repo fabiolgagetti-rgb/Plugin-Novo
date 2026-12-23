@@ -135,10 +135,13 @@ public class TmcCalc {
     }
 
     public Object[] segmenter(int slicenumber) {
+        ImageProcessor BlurIp = ip.duplicate();
+        BlurIp.blurGaussian(2);
         ByteProcessor Mask = new ByteProcessor(ip.getWidth(), ip.getHeight());
         for (int y = 0; y < ip.getHeight(); y++) {
             for (int x = 0; x < ip.getWidth(); x++) {
-                if (ip.getValue(x, y) >= -50) {
+            	double val  = BlurIp.getValue(x, y);
+                if (calibration.getCValue(val) >= -50) {
                     Mask.putPixel(x, y, 255);
                 } else {
                     Mask.putPixel(x, y, 0);

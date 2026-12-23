@@ -42,17 +42,25 @@ public class TmcPanel {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBorder(BorderFactory.createTitledBorder("Modulacao de Corrente"));
         addComponents(panel);
-        panel.setMinimumSize(new Dimension(250, 500));
+        // Largura mínima/preferida fixa para o painel de parâmetros não ser
+        // espremido pelo gráfico (a folga vai toda para o gráfico).
+        Dimension paramsSize = new Dimension(360, 560);
+        panel.setMinimumSize(paramsSize);
+        panel.setPreferredSize(paramsSize);
 
         chartPanel = TmcGraphManager.createChartPanel();
 
         gbc.gridx = 0;
         gbc.gridy = 0;
+        gbc.weightx = 0.0;
+        gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
         rightSidePanel.add(panel, gbc);
 
         gbc.gridx = 1;
         gbc.gridy = 0;
+        gbc.weightx = 1.0;
+        gbc.weighty = 1.0;
         gbc.fill = GridBagConstraints.BOTH;
         chartPanel.setMinimumSize(new Dimension(600, 500));
         rightSidePanel.add(chartPanel, gbc);
