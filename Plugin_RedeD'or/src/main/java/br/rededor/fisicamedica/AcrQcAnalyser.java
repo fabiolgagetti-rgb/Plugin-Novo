@@ -284,17 +284,52 @@ public class AcrQcAnalyser {
     // ------------------------------------------------------------------
 
     static double[] phantomCenter(ImageProcessor ip, Calibration cal) {
-        double sumX = 0, sumY = 0;
-        long count = 0;
+        double[] d = phantomDisc(ip, cal);
+        return new double[]{d[0], d[1]};
+    }
+
+    /**
+     * Segmenta o DISCO do phantom (maior componente conexa com HU > -200) e
+     * retorna {cx, cy, raioEfetivoPx}. O raio efetivo é derivado da área do
+     * disco (r = sqrt(area/pi)), robusto a phantom descentralizado. Usado para
+     * posicionar as ROIs com base na geometria real detectada, não no centro
+     * da imagem nem num centroide contaminado por mesa/estruturas.
+     */
+    static double[] phantomDisc(ImageProcessor ip, Calibration cal) {
         int w = ip.getWidth(), h = ip.getHeight();
+        boolean[] fg = new boolean[w * h];
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 double hu = (cal != null) ? cal.getCValue(ip.getf(x, y)) : ip.getf(x, y);
-                if (hu > -200) { sumX += x; sumY += y; count++; }
+                fg[y * w + x] = hu > -200;
             }
         }
-        if (count == 0) return new double[]{w / 2.0, h / 2.0};
-        return new double[]{sumX / count, sumY / count};
+        // Maior componente conexa (4-conectada) por flood iterativo.
+        int[] label = new int[w * h];
+        int bestLabel = 0; long bestArea = 0;
+        double bestSx = 0, bestSy = 0;
+        int cur = 0;
+        java.util.ArrayDeque<Integer> stack = new java.util.ArrayDeque<>();
+        for (int s = 0; s < w * h; s++) {
+            if (!fg[s] || label[s] != 0) continue;
+            cur++;
+            long area = 0; double sx = 0, sy = 0;
+            stack.push(s); label[s] = cur;
+            while (!stack.isEmpty()) {
+                int p = stack.pop();
+                int px = p % w, py = p / w;
+                area++; sx += px; sy += py;
+                if (px > 0 && fg[p - 1] && label[p - 1] == 0) { label[p - 1] = cur; stack.push(p - 1); }
+                if (px < w - 1 && fg[p + 1] && label[p + 1] == 0) { label[p + 1] = cur; stack.push(p + 1); }
+                if (py > 0 && fg[p - w] && label[p - w] == 0) { label[p - w] = cur; stack.push(p - w); }
+                if (py < h - 1 && fg[p + w] && label[p + w] == 0) { label[p + w] = cur; stack.push(p + w); }
+            }
+            if (area > bestArea) { bestArea = area; bestLabel = cur; bestSx = sx; bestSy = sy; }
+        }
+        if (bestArea == 0) return new double[]{w / 2.0, h / 2.0, Math.min(w, h) / 4.0};
+        double cx = bestSx / bestArea, cy = bestSy / bestArea;
+        double rPx = Math.sqrt(bestArea / Math.PI);
+        return new double[]{cx, cy, rPx};
     }
 
     private static Measure measureRoi(ImageProcessor ip, Calibration cal, Roi roi, String label) {
@@ -723,10 +758,18 @@ public class AcrQcAnalyser {
     private static void measureUniformity(LoadedSeries ls, AcrQcResult r, int slice) {
         if (slice < 1 || slice > ls.stack.getSize()) return;
         ImageProcessor ip = ls.stack.getProcessor(slice);
-        double[] c = phantomCenter(ip, ls.cal);
+        double[] disc = phantomDisc(ip, ls.cal);   // {cx, cy, raioPx}
+        double[] c = {disc[0], disc[1]};
+        double discR = disc[2];
 
         double rUnif = UNIF_ROI_RADIUS_MM / ls.px;
-        double dist = UNIF_PERIPHERAL_MM / ls.px;
+        // Distância dos ROIs periféricos: a nominal (80mm), mas limitada para
+        // ficar dentro do disco detectado com margem (raio da ROI + folga),
+        // garantindo que as ROIs não saiam do phantom quando ele está pequeno
+        // ou descentralizado na imagem.
+        double distNominal = UNIF_PERIPHERAL_MM / ls.px;
+        double distMax = discR - rUnif - (2.0 / ls.px);   // 2mm de folga da borda
+        double dist = Math.min(distNominal, Math.max(0, distMax));
 
         OvalRoi centerRoi = ovalRoi(c[0], c[1], rUnif);
         OvalRoi topRoi = ovalRoi(c[0], c[1] - dist, rUnif);

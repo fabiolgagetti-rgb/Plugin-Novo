@@ -34,6 +34,8 @@ public class MrAcrAnalyser {
 
     // Nominais do phantom ACR de RM (usados só como referência/validação).
     static final double RAMP_ANGLE_FACTOR = 10.0; // espessura = 0.2 * (FWHM_sup*FWHM_inf)/(FWHM_sup+FWHM_inf)? ver nota
+    /** Espessura de corte nominal do protocolo ACR padrão (sempre 5 mm). */
+    static final double ACR_MR_NOMINAL_THICKNESS_MM = 5.0;
 
     /** ROI com metadados para publicação e depuração. */
     public static class MrRoi {
@@ -62,6 +64,12 @@ public class MrAcrAnalyser {
         public double maxInf = Double.NaN;
         public double sliceThicknessMm = Double.NaN;  // método ACR
         public double sliceThicknessNominalMm = Double.NaN;  // DICOM 0018,0050
+
+        // Perfis para gráficos (eixo em mm + valores)
+        public double[] thkProfSupX, thkProfSupY;   // rampa superior (espessura)
+        public double[] thkProfInfX, thkProfInfY;   // rampa inferior (espessura)
+        public double[] posProfLX, posProfLY;       // barra esquerda (posição, fatia 1)
+        public double[] posProfRX, posProfRY;       // barra direita (posição, fatia 1)
 
         // Posição de corte (diferença L-R das barras), fatias 1 e 11
         public double posDiff1Mm = Double.NaN;
@@ -114,14 +122,6 @@ public class MrAcrAnalyser {
         return ls;
     }
 
-    private static double readNominalThickness(SeriesData sd) {
-        try {
-            String s = DicomProcessor.getTag(sd.getMetadata(sd.getFiles().get(0)), "0018,0050");
-            if (s != null && !s.trim().isEmpty()) return Double.parseDouble(s.trim());
-        } catch (Exception ignore) {}
-        return Double.NaN;
-    }
-
     private static int instanceNumber(String meta) {
         String s = DicomProcessor.getTag(meta, "0020,0013");
         if (s == null || s.trim().isEmpty()) return Integer.MAX_VALUE;
@@ -156,7 +156,9 @@ public class MrAcrAnalyser {
         if (full.stack.getSize() == 0) {
             MrResult r = new MrResult(); r.message = "Não foi possível carregar a série."; out.add(r); return out;
         }
-        double nominalThk = readNominalThickness(sd);
+        // No protocolo ACR padrão a espessura de corte é SEMPRE 5 mm. Usamos
+        // esse valor como nominal (mais confiável que o DICOM, que pode faltar).
+        double nominalThk = ACR_MR_NOMINAL_THICKNESS_MM;
         if (full.stack.getSize() == 22) {
             out.add(analyzeSet(everyOther(full, 1), "TE curto"));
             out.add(analyzeSet(everyOther(full, 2), "TE longo"));
@@ -191,10 +193,10 @@ public class MrAcrAnalyser {
         measureSliceThickness(ls, g, r);
 
         // Posição de corte: fatia 1 sempre; fatia 11 quando houver 11 fatias.
-        r.posDiff1Mm = measurePositionDiff(ls, g, 1);
+        r.posDiff1Mm = measurePositionDiff(ls, g, 1, r);
         if (r.numSlices == 11) {
             PhantomGeom g11 = detectPhantom(ls, 11);
-            if (g11.ok) r.posDiff11Mm = measurePositionDiff(ls, g11, 11);
+            if (g11.ok) r.posDiff11Mm = measurePositionDiff(ls, g11, 11, r);
         }
         // Exatidão geométrica: fatia 5 (se existir).
         if (r.numSlices >= 5) measureGeometry(ls, r, 5);
@@ -287,15 +289,21 @@ public class MrAcrAnalyser {
         // e mede a FWHM de cada rampa contra o piso (fundo) do slot.
         int[] slot = findDarkSlot(ip, g);     // {xa, xb, yTop, yBot}
         if (slot == null) { r.message = "Slot de espessura não localizado."; return; }
-        int xa = slot[0], xb = slot[1], yTop = slot[2], yBot = slot[3];
+        int yTop = slot[2], yBot = slot[3];
         int yMid = (yTop + yBot) / 2;
+        int thr = otsuThreshold(ip);
 
-        // Recorta margens laterais (bordas do slot encostam no corpo do phantom).
-        int inset = Math.max(2, (int) Math.round(3.0 / px));
-        int sxa = xa + inset, sxb = xb - inset;
+        // Extensão horizontal REAL do slot em cada banda (superior/inferior),
+        // detectada por banda. Isso compensa pequenas inclinações/distorções do
+        // phantom: cada rampa usa o seu próprio intervalo de colunas escuras,
+        // em vez de um retângulo único que sairia da estrutura de um dos lados.
+        int supTop = yTop + 1, supBot = Math.max(supTop + 1, yMid - 1);
+        int infTop = yMid + 1, infBot = Math.max(infTop + 1, yBot - 1);
+        int[] supX = darkBandExtent(ip, g, thr, supTop, supBot, px);
+        int[] infX = darkBandExtent(ip, g, thr, infTop, infBot, px);
 
-        double[] profSup = bandColumnProfile(ip, sxa, sxb, yTop + 1, Math.max(2, yMid - yTop - 1));
-        double[] profInf = bandColumnProfile(ip, sxa, sxb, yMid + 1, Math.max(2, yBot - yMid - 1));
+        double[] profSup = bandColumnProfile(ip, supX[0], supX[1], supTop, supBot - supTop + 1);
+        double[] profInf = bandColumnProfile(ip, infX[0], infX[1], infTop, infBot - infTop + 1);
 
         r.maxSup = maxOf(profSup);
         r.maxInf = maxOf(profInf);
@@ -303,16 +311,47 @@ public class MrAcrAnalyser {
         r.fwhmSupMm = fwhmAboveFloor(profSup) * px;
         r.fwhmInfMm = fwhmAboveFloor(profInf) * px;
 
+        // Perfis para o gráfico (eixo em mm).
+        r.thkProfSupX = axisMm(profSup.length, px); r.thkProfSupY = profSup;
+        r.thkProfInfX = axisMm(profInf.length, px); r.thkProfInfY = profInf;
+
         // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf).
         if (!Double.isNaN(r.fwhmSupMm) && !Double.isNaN(r.fwhmInfMm)
                 && (r.fwhmSupMm + r.fwhmInfMm) > 0) {
             r.sliceThicknessMm = 0.2 * (r.fwhmSupMm * r.fwhmInfMm) / (r.fwhmSupMm + r.fwhmInfMm);
         }
 
-        r.rois.add(new MrRoi(new Roi(sxa, yTop + 1, sxb - sxa, Math.max(2, yMid - yTop - 1)),
+        r.rois.add(new MrRoi(new Roi(supX[0], supTop, supX[1] - supX[0], supBot - supTop + 1),
                 "Espessura | Rampa superior", 1, "Espessura"));
-        r.rois.add(new MrRoi(new Roi(sxa, yMid + 1, sxb - sxa, Math.max(2, yBot - yMid - 1)),
+        r.rois.add(new MrRoi(new Roi(infX[0], infTop, infX[1] - infX[0], infBot - infTop + 1),
                 "Espessura | Rampa inferior", 1, "Espessura"));
+    }
+
+    /**
+     * Intervalo de colunas [xa, xb] do slot escuro numa banda de linhas, com
+     * margem interna. Para cada coluna conta pixels escuros na banda; mantém as
+     * colunas onde a maioria é escura (dentro do slot). Compensa inclinação ao
+     * detectar o extent real por banda. Fallback: fração central do phantom.
+     */
+    private static int[] darkBandExtent(ImageProcessor ip, PhantomGeom g, int thr,
+                                        int yTop, int yBot, double px) {
+        int xa = (int) Math.round(g.bxPx + 0.05 * g.wPx);
+        int xb = (int) Math.round(g.bxPx + 0.95 * g.wPx);
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        int rows = yBot - yTop + 1;
+        int left = -1, right = -1;
+        for (int x = xa; x <= xb; x++) {
+            int dark = 0;
+            for (int y = yTop; y <= yBot; y++) if (ip.getf(x, y) < thr) dark++;
+            boolean inSlot = dark > 0.5 * rows;
+            if (inSlot) { if (left < 0) left = x; right = x; }
+        }
+        if (left < 0 || right - left < 10) {   // fallback
+            left = (int) Math.round(g.bxPx + 0.12 * g.wPx);
+            right = (int) Math.round(g.bxPx + 0.88 * g.wPx);
+        }
+        int inset = Math.max(2, (int) Math.round(3.0 / px));
+        return new int[]{left + inset, right - inset};
     }
 
     // ------------------------------------------------------------------
@@ -329,7 +368,7 @@ public class MrAcrAnalyser {
      * Cada fatia é analisada de forma independente (geometria local), como pede
      * a especificação: a barra da fatia 11 não usa coordenadas da fatia 1.
      */
-    private static double measurePositionDiff(Loaded ls, PhantomGeom g, int slice) {
+    private static double measurePositionDiff(Loaded ls, PhantomGeom g, int slice, MrResult r) {
         ImageProcessor ip = ls.stack.getProcessor(slice);
         double px = ls.px, py = ls.py;
 
@@ -371,8 +410,42 @@ public class MrAcrAnalyser {
 
         double lenL = verticalEdge(ip, xL, yTop, yBot, bandW) * py;
         double lenR = verticalEdge(ip, xR, yTop, yBot, bandW) * py;
+
+        // ROIs das duas barras no ROI Manager (sempre publica, mesmo para a F11).
+        r.rois.add(new MrRoi(new Roi(xL - bandW / 2, yTop, bandW, yBot - yTop),
+                "Posição F" + slice + " | Barra esquerda", slice, "Posição"));
+        r.rois.add(new MrRoi(new Roi(xR - bandW / 2, yTop, bandW, yBot - yTop),
+                "Posição F" + slice + " | Barra direita", slice, "Posição"));
+
+        // Guarda os perfis (para o gráfico) — só os da fatia 1.
+        if (slice == 1) {
+            double[] pL = verticalProfile(ip, xL, yTop, yBot, bandW);
+            double[] pR = verticalProfile(ip, xR, yTop, yBot, bandW);
+            r.posProfLX = axisMm(pL.length, py); r.posProfLY = pL;
+            r.posProfRX = axisMm(pR.length, py); r.posProfRY = pR;
+        }
+
         if (Double.isNaN(lenL) || Double.isNaN(lenR)) return Double.NaN;
         return lenL - lenR;
+    }
+
+    /** Perfil vertical médio (faixa bandW em x) de yTop a yBot. */
+    private static double[] verticalProfile(ImageProcessor ip, int xc, int yTop, int yBot, int bandW) {
+        int len = yBot - yTop + 1;
+        double[] prof = new double[Math.max(0, len)];
+        int x0 = Math.max(0, xc - bandW / 2), x1 = Math.min(ip.getWidth() - 1, xc + bandW / 2);
+        for (int i = 0; i < len; i++) {
+            double s = 0; int c = 0;
+            for (int x = x0; x <= x1; x++) { s += ip.getf(x, yTop + i); c++; }
+            prof[i] = c > 0 ? s / c : 0;
+        }
+        return prof;
+    }
+
+    private static double[] axisMm(int n, double stepMm) {
+        double[] a = new double[n];
+        for (int i = 0; i < n; i++) a[i] = i * stepMm;
+        return a;
     }
 
     private static int darkRun(ImageProcessor ip, int x, int yA, int yB, int thr) {
