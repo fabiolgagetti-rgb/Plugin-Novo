@@ -65,9 +65,12 @@ final class DoseReport {
             return v;
         }
 
-        // 2) Procura o relatório de dose no mesmo estudo.
+        // 2) Procura o relatório de dose no mesmo estudo: primeiro no mapa de
+        //    séries já carregado; se não achar, varre o diretório da série em
+        //    disco (robusto quando o relatório não entrou no mapa).
         String studyUid = DicomProcessor.getTag(imgMeta, "0020,000D");
         String reportMeta = findDoseReportMeta(studyUid);
+        if (reportMeta == null) reportMeta = findDoseReportOnDisk(sd, studyUid);
         if (reportMeta == null) return null;
 
         // 3) Parseia eventos e DLPs por evento.
@@ -213,6 +216,50 @@ final class DoseReport {
             }
         }
         return null;
+    }
+
+    /**
+     * Fallback em disco: a partir dos arquivos da série, sobe até a pasta do
+     * estudo e varre recursivamente procurando um DICOM que seja relatório de
+     * dose do mesmo Study Instance UID. Limitado em profundidade e nº de
+     * arquivos para não custar caro.
+     */
+    private static String findDoseReportOnDisk(SeriesData sd, String studyUid) {
+        try {
+            File first = sd.getFiles().get(0);
+            File seriesDir = first.getParentFile();
+            if (seriesDir == null) return null;
+            // Raiz de busca: a pasta do estudo (pai da pasta da série), com
+            // fallback para a própria pasta da série.
+            File studyDir = seriesDir.getParentFile();
+            File root = (studyDir != null) ? studyDir : seriesDir;
+            java.util.List<File> candidates = new java.util.ArrayList<>();
+            collectFiles(root, candidates, 2, new int[]{0}, 4000);
+            ij.plugin.DICOM dcm = new ij.plugin.DICOM();
+            for (File f : candidates) {
+                if (f.isDirectory()) continue;
+                String meta;
+                try { meta = dcm.getInfo(f.getAbsolutePath()); } catch (Exception e) { continue; }
+                if (meta == null || !isDoseReport(meta)) continue;
+                if (notBlank(studyUid)) {
+                    String st = DicomProcessor.getTag(meta, "0020,000D");
+                    if (notBlank(st) && !st.trim().equals(studyUid.trim())) continue;
+                }
+                return meta;
+            }
+        } catch (Exception ignore) {}
+        return null;
+    }
+
+    private static void collectFiles(File dir, java.util.List<File> out, int depth, int[] count, int max) {
+        if (dir == null || depth < 0 || count[0] >= max) return;
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (count[0] >= max) return;
+            if (f.isDirectory()) collectFiles(f, out, depth - 1, count, max);
+            else { out.add(f); count[0]++; }
+        }
     }
 
     /** Reconhece um relatório de dose por descrição de série ou SOP Class. */
