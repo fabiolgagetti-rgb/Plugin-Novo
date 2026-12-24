@@ -27,6 +27,7 @@ public class MrAcrPanel {
     private static JLabel statusLabel;
     private static JButton analyzeBtn;
     private static JPanel summaryBox;
+    private static javax.swing.JTextArea excelArea;
 
     public static JPanel create() {
         JPanel root = new JPanel(new BorderLayout(8, 8));
@@ -45,7 +46,19 @@ public class MrAcrPanel {
         summaryBox = new JPanel();
         summaryBox.setLayout(new BoxLayout(summaryBox, BoxLayout.Y_AXIS));
         summaryBox.setBackground(UiKit.BG);
-        section.add(summaryBox, BorderLayout.CENTER);
+
+        // Linha de resultados gerais (TSV) para colar em planilha, como na macro.
+        excelArea = new javax.swing.JTextArea(4, 70);
+        excelArea.setEditable(false);
+        excelArea.setLineWrap(false);
+        excelArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        excelArea.setBackground(Color.WHITE);
+
+        JPanel content = new JPanel(new BorderLayout(0, 6));
+        content.setBackground(UiKit.BG);
+        content.add(summaryBox, BorderLayout.NORTH);
+        content.add(new javax.swing.JScrollPane(excelArea), BorderLayout.CENTER);
+        section.add(content, BorderLayout.CENTER);
 
         root.add(actions, BorderLayout.NORTH);
         root.add(section, BorderLayout.CENTER);
@@ -120,6 +133,12 @@ public class MrAcrPanel {
                     fmtPct(r.piu), fmt1(r.snr), fmtPct(r.psg)), UiKit.TEXT));
             summaryBox.add(javax.swing.Box.createVerticalStrut(6));
         }
+        StringBuilder tsv = new StringBuilder(MrAcrAnalyser.excelHeader());
+        for (MrAcrAnalyser.MrResult r : res) {
+            if (r.found && r.excelLine != null && !r.excelLine.isEmpty())
+                tsv.append('\n').append(r.excelLine);
+        }
+        excelArea.setText(tsv.toString());
         summaryBox.revalidate();
         summaryBox.repaint();
     }
