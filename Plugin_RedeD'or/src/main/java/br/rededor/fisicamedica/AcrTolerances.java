@@ -107,4 +107,47 @@ final class AcrTolerances {
         }
         return "±1 mm";
     }
+
+    // ==================================================================
+    // Ressonância Magnética (phantom ACR)
+    // ==================================================================
+
+    /**
+     * Diâmetro nominal do phantom ACR de RM (mm) — referência da exatidão
+     * geométrica. O phantom grande do ACR tem diâmetro externo de ~190 mm (a
+     * medição nos dados reais deu ~189.5 mm nas duas diagonais, confirmando).
+     * Ajuste aqui se o seu phantom tiver outro diâmetro nominal.
+     */
+    static final double MR_PHANTOM_DIAMETER_MM = 190.0;
+
+    /** Espessura de corte RM: desvio relativo aceitável (±15% do nominal). */
+    static final double MR_SLICE_THICKNESS_REL = 0.15;
+    /** Posição de corte RM: diferença das barras aceitável (≤ 2 mm, valor absoluto). */
+    static final double MR_POSITION_MAX_MM = 2.0;
+    /** Exatidão geométrica RM: desvio relativo do diâmetro aceitável (≤ 2%). */
+    static final double MR_GEOMETRY_REL = 0.02;
+    /** Ghosting RM (PSG): razão máxima aceitável (≤ 3%). */
+    static final double MR_GHOSTING_MAX_PCT = 3.0;
+
+    static Status evalMrSliceThickness(double measuredMm, double nominalMm) {
+        if (Double.isNaN(measuredMm) || Double.isNaN(nominalMm) || nominalMm <= 0) return Status.INDISPONIVEL;
+        return Math.abs(measuredMm - nominalMm) <= MR_SLICE_THICKNESS_REL * nominalMm
+                ? Status.CONFORME : Status.NAO_CONFORME;
+    }
+
+    static Status evalMrPosition(double diffMm) {
+        if (Double.isNaN(diffMm)) return Status.INDISPONIVEL;
+        return Math.abs(diffMm) <= MR_POSITION_MAX_MM ? Status.CONFORME : Status.NAO_CONFORME;
+    }
+
+    static Status evalMrGeometry(double measuredMm) {
+        if (Double.isNaN(measuredMm)) return Status.INDISPONIVEL;
+        return Math.abs(measuredMm - MR_PHANTOM_DIAMETER_MM) <= MR_GEOMETRY_REL * MR_PHANTOM_DIAMETER_MM
+                ? Status.CONFORME : Status.NAO_CONFORME;
+    }
+
+    static Status evalMrGhosting(double psgPct) {
+        if (Double.isNaN(psgPct)) return Status.INDISPONIVEL;
+        return psgPct <= MR_GHOSTING_MAX_PCT ? Status.CONFORME : Status.NAO_CONFORME;
+    }
 }

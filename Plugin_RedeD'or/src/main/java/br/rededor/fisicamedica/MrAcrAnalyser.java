@@ -61,6 +61,7 @@ public class MrAcrAnalyser {
         public double maxSup = Double.NaN;
         public double maxInf = Double.NaN;
         public double sliceThicknessMm = Double.NaN;  // método ACR
+        public double sliceThicknessNominalMm = Double.NaN;  // DICOM 0018,0050
 
         // Posição de corte (diferença L-R das barras), fatias 1 e 11
         public double posDiff1Mm = Double.NaN;
@@ -113,6 +114,14 @@ public class MrAcrAnalyser {
         return ls;
     }
 
+    private static double readNominalThickness(SeriesData sd) {
+        try {
+            String s = DicomProcessor.getTag(sd.getMetadata(sd.getFiles().get(0)), "0018,0050");
+            if (s != null && !s.trim().isEmpty()) return Double.parseDouble(s.trim());
+        } catch (Exception ignore) {}
+        return Double.NaN;
+    }
+
     private static int instanceNumber(String meta) {
         String s = DicomProcessor.getTag(meta, "0020,0013");
         if (s == null || s.trim().isEmpty()) return Integer.MAX_VALUE;
@@ -147,12 +156,14 @@ public class MrAcrAnalyser {
         if (full.stack.getSize() == 0) {
             MrResult r = new MrResult(); r.message = "Não foi possível carregar a série."; out.add(r); return out;
         }
+        double nominalThk = readNominalThickness(sd);
         if (full.stack.getSize() == 22) {
             out.add(analyzeSet(everyOther(full, 1), "TE curto"));
             out.add(analyzeSet(everyOther(full, 2), "TE longo"));
         } else {
             out.add(analyzeSet(full, ""));
         }
+        for (MrResult r : out) r.sliceThicknessNominalMm = nominalThk;
         return out;
     }
 
@@ -403,48 +414,132 @@ public class MrAcrAnalyser {
     // ------------------------------------------------------------------
 
     /**
-     * Mede as duas diagonais do quadrado escuro central (insert de geometria).
-     * Segmenta o quadrado (região escura central), acha os 4 cantos por soma e
-     * diferença de coordenadas e mede as duas diagonais em mm.
+     * Exatidão geométrica (fatia 5): mede o DIÂMETRO DO PHANTOM ao longo das duas
+     * diagonais a 45° que passam pelo centro, borda a borda (cruzamento subpixel
+     * da meia-altura do phantom contra o fundo). A referência de validação é o
+     * diâmetro nominal do phantom ({@link AcrTolerances#MR_PHANTOM_DIAMETER_MM}).
      */
     private static void measureGeometry(Loaded ls, MrResult r, int slice) {
         ImageProcessor ip = ls.stack.getProcessor(slice);
-        PhantomGeom g = detectPhantom(ls, slice);
-        if (!g.ok) return;
+        int w = ip.getWidth(), hh = ip.getHeight();
         int thr = otsuThreshold(ip);
-        int xa = (int) Math.round(g.bxPx + 0.10 * g.wPx), xb = (int) Math.round(g.bxPx + 0.90 * g.wPx);
-        int ya = (int) Math.round(g.byPx + 0.12 * g.hPx), yb = (int) Math.round(g.byPx + 0.92 * g.hPx);
-        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
-        ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
-
-        // Cantos do quadrado escuro: entre os pixels escuros, os extremos de
-        // (x+y) e (x-y) dão os 4 cantos (TL, BR, BL, TR).
-        double minSum = Double.MAX_VALUE, maxSum = -Double.MAX_VALUE;
-        double minDiff = Double.MAX_VALUE, maxDiff = -Double.MAX_VALUE;
-        int tlx=0,tly=0, brx=0,bry=0, blx=0,bly=0, trx=0,trY=0;
-        boolean any = false;
-        for (int y = ya; y <= yb; y++) {
-            for (int x = xa; x <= xb; x++) {
-                if (ip.getf(x, y) >= thr) continue;   // só pixels escuros (quadrado)
-                any = true;
-                double sum = x + y, diff = x - y;
-                if (sum < minSum) { minSum = sum; tlx = x; tly = y; }
-                if (sum > maxSum) { maxSum = sum; brx = x; bry = y; }
-                if (diff < minDiff) { minDiff = diff; blx = x; bly = y; }
-                if (diff > maxDiff) { maxDiff = diff; trx = x; trY = y; }
-            }
-        }
-        if (!any) return;
         double px = ls.px, py = ls.py;
-        r.geomDiag1Mm = dist(tlx, tly, brx, bry, px, py);  // TL -> BR
-        r.geomDiag2Mm = dist(blx, bly, trx, trY, px, py);  // BL -> TR
-        r.rois.add(new MrRoi(new Line(tlx, tly, brx, bry), "Geometria | Diagonal 1", slice, "Geometria"));
-        r.rois.add(new MrRoi(new Line(blx, bly, trx, trY), "Geometria | Diagonal 2", slice, "Geometria"));
+
+        // Máscara do phantom PREENCHIDA: o phantom é tudo que está dentro da borda
+        // externa, incluindo o quadrado escuro central (que é "buraco"). Marca o
+        // fundo externo por flood-fill a partir das bordas da imagem; o resto é
+        // phantom. Assim o centroide e os diâmetros não são afetados pelo quadrado.
+        // Centroide do phantom pela máscara preenchida (ignora o quadrado).
+        boolean[] bg = floodBackground(ip, thr);
+        double sx = 0, sy = 0; long n = 0;
+        for (int y = 0; y < hh; y++)
+            for (int x = 0; x < w; x++)
+                if (!bg[y * w + x]) { sx += x; sy += y; n++; }
+        // Se o flood vazou para dentro (poucos pixels de phantom), usa o
+        // centroide do objeto claro como fallback.
+        double cx, cy;
+        if (n >= w * (long) hh / 20) { cx = sx / n; cy = sy / n; }
+        else {
+            PhantomGeom g = detectPhantom(ls, slice);
+            if (!g.ok) return;
+            cx = g.cxPx; cy = g.cyPx;
+        }
+
+        // Diâmetro = distância entre as bordas EXTERNAS do phantom ao longo de
+        // cada diagonal. Varre de fora (borda da imagem) para dentro, achando o
+        // primeiro cruzamento da borda externa (meia-altura), imune ao quadrado.
+        double center = ip.getInterpolatedValue(cx, cy);
+        // Nível de meia-altura entre fundo externo e sinal do rim do phantom.
+        double rimLevel = (thr + Math.max(center, thr + 1)) / 2.0;
+        double[] d1 = outerDiameter(ip, cx, cy, 1, 1, rimLevel, px, py);   // 45°
+        double[] d2 = outerDiameter(ip, cx, cy, 1, -1, rimLevel, px, py);  // 135°
+        if (d1 != null) {
+            r.geomDiag1Mm = d1[0];
+            r.rois.add(new MrRoi(new Line(d1[1], d1[2], d1[3], d1[4]), "Geometria | Diâmetro 45°", slice, "Geometria"));
+        }
+        if (d2 != null) {
+            r.geomDiag2Mm = d2[0];
+            r.rois.add(new MrRoi(new Line(d2[1], d2[2], d2[3], d2[4]), "Geometria | Diâmetro 135°", slice, "Geometria"));
+        }
     }
 
-    private static double dist(double x0, double y0, double x1, double y1, double px, double py) {
-        double dx = (x1 - x0) * px, dy = (y1 - y0) * py;
-        return Math.hypot(dx, dy);
+    /**
+     * Marca o fundo EXTERNO (fora do phantom) por varredura a partir das bordas:
+     * um pixel é fundo se está abaixo do limiar E conectado à borda da imagem.
+     * Pixels escuros internos (quadrado) NÃO são fundo. Flood-fill iterativo.
+     */
+    private static boolean[] floodBackground(ImageProcessor ip, int thr) {
+        int w = ip.getWidth(), h = ip.getHeight();
+        boolean[] bg = new boolean[w * h];
+        java.util.ArrayDeque<int[]> stack = new java.util.ArrayDeque<>();
+        for (int x = 0; x < w; x++) { seed(ip, bg, stack, x, 0, thr); seed(ip, bg, stack, x, h - 1, thr); }
+        for (int y = 0; y < h; y++) { seed(ip, bg, stack, 0, y, thr); seed(ip, bg, stack, w - 1, y, thr); }
+        while (!stack.isEmpty()) {
+            int[] p = stack.pop();
+            int x = p[0], y = p[1];
+            if (x > 0) seed(ip, bg, stack, x - 1, y, thr);
+            if (x < w - 1) seed(ip, bg, stack, x + 1, y, thr);
+            if (y > 0) seed(ip, bg, stack, x, y - 1, thr);
+            if (y < h - 1) seed(ip, bg, stack, x, y + 1, thr);
+        }
+        return bg;
+    }
+
+    private static void seed(ImageProcessor ip, boolean[] bg, java.util.ArrayDeque<int[]> stack,
+                             int x, int y, int thr) {
+        int w = ip.getWidth();
+        if (bg[y * w + x]) return;
+        if (ip.getf(x, y) >= thr) return;   // pixel claro: é phantom, não fundo
+        bg[y * w + x] = true;
+        stack.push(new int[]{x, y});
+    }
+
+    /**
+     * Diâmetro externo (mm) do phantom ao longo de (dirX,dirY) pelo centroide.
+     * Para cada sentido, varre da BORDA DA IMAGEM para o centro e pega o primeiro
+     * cruzamento (subindo) do nível de rim — a borda externa do phantom. Imune
+     * ao quadrado escuro interno. Retorna {distMm, x0, y0, x1, y1}.
+     */
+    private static double[] outerDiameter(ImageProcessor ip, double cx, double cy,
+                                          int dirX, int dirY, double rimLevel, double px, double py) {
+        double norm = Math.sqrt(dirX * dirX + dirY * dirY);
+        double ux = dirX / norm, uy = dirY / norm;
+        double[] pos = outerEdge(ip, cx, cy, ux, uy, rimLevel);
+        double[] neg = outerEdge(ip, cx, cy, -ux, -uy, rimLevel);
+        if (pos == null || neg == null) return null;
+        double dx = (pos[0] - neg[0]) * px, dy = (pos[1] - neg[1]) * py;
+        return new double[]{Math.hypot(dx, dy), neg[0], neg[1], pos[0], pos[1]};
+    }
+
+    /**
+     * A partir de (cx,cy), caminha na direção (ux,uy) até o limite da imagem;
+     * depois volta de fora para dentro e devolve o primeiro cruzamento subpixel
+     * em que o sinal passa de fundo (&lt; rimLevel) para phantom (&ge; rimLevel):
+     * a borda externa do phantom naquele sentido.
+     */
+    private static double[] outerEdge(ImageProcessor ip, double cx, double cy,
+                                      double ux, double uy, double rimLevel) {
+        int w = ip.getWidth(), h = ip.getHeight();
+        // Distância máxima dentro da imagem nessa direção.
+        double tMax = 0;
+        double maxR = Math.hypot(w, h);
+        for (double t = 0; t < maxR; t += 1.0) {
+            double x = cx + ux * t, y = cy + uy * t;
+            if (x < 0 || y < 0 || x >= w || y >= h) break;
+            tMax = t;
+        }
+        // Varre de fora (tMax) para dentro procurando fundo->phantom.
+        double prev = ip.getInterpolatedValue(cx + ux * tMax, cy + uy * tMax);
+        for (double t = tMax - 1; t >= 0; t -= 1.0) {
+            double v = ip.getInterpolatedValue(cx + ux * t, cy + uy * t);
+            if (prev < rimLevel && v >= rimLevel) {
+                double frac = (rimLevel - prev) / (v - prev);  // entre t+1 (prev) e t (v)
+                double tt = (t + 1) - frac;
+                return new double[]{cx + ux * tt, cy + uy * tt};
+            }
+            prev = v;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

@@ -51,7 +51,11 @@ public class MrSliceThicknessTabPanel implements MrResults.Listener {
                 box.add(MrUi.line("<b>" + head + "</b>"));
                 box.add(MrUi.line("&nbsp;&nbsp;FWHM rampa superior: " + MrUi.mm(r.fwhmSupMm)));
                 box.add(MrUi.line("&nbsp;&nbsp;FWHM rampa inferior: " + MrUi.mm(r.fwhmInfMm)));
-                box.add(MrUi.line("&nbsp;&nbsp;<b>Espessura de corte: " + MrUi.mm(r.sliceThicknessMm) + "</b>"));
+                AcrTolerances.Status st = AcrTolerances.evalMrSliceThickness(
+                        r.sliceThicknessMm, r.sliceThicknessNominalMm);
+                box.add(MrUi.line("&nbsp;&nbsp;<b>Espessura de corte: " + MrUi.mm(r.sliceThicknessMm) + "</b>"
+                        + " (nominal " + MrUi.mm(r.sliceThicknessNominalMm) + ", tol. ±15%)"
+                        + MrUi.statusHtml(st)));
                 box.add(javax.swing.Box.createVerticalStrut(6));
             }
         }

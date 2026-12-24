@@ -41,9 +41,14 @@ public class MrPositionTabPanel implements MrResults.Listener {
             String head = r.label.isEmpty() ? "Série" : r.label;
             if (!r.found) { box.add(MrUi.line("<b>" + head + ":</b> " + r.message)); continue; }
             box.add(MrUi.line("<b>" + head + "</b>"));
-            box.add(MrUi.line("&nbsp;&nbsp;Fatia 1 — diferença das barras (Esq − Dir): " + MrUi.mm(r.posDiff1Mm)));
-            box.add(MrUi.line("&nbsp;&nbsp;Fatia 11 — diferença das barras: "
-                    + (r.numSlices == 11 ? MrUi.mm(r.posDiff11Mm) : "N/A (nº de fatias ≠ 11)")));
+            box.add(MrUi.line("&nbsp;&nbsp;Fatia 1 — diferença das barras (Esq − Dir): " + MrUi.mm(r.posDiff1Mm)
+                    + " (tol. ≤ 2 mm)" + MrUi.statusHtml(AcrTolerances.evalMrPosition(r.posDiff1Mm))));
+            if (r.numSlices == 11) {
+                box.add(MrUi.line("&nbsp;&nbsp;Fatia 11 — diferença das barras: " + MrUi.mm(r.posDiff11Mm)
+                        + " (tol. ≤ 2 mm)" + MrUi.statusHtml(AcrTolerances.evalMrPosition(r.posDiff11Mm))));
+            } else {
+                box.add(MrUi.line("&nbsp;&nbsp;Fatia 11 — diferença das barras: N/A (nº de fatias ≠ 11)"));
+            }
             box.add(javax.swing.Box.createVerticalStrut(6));
         }
         box.revalidate(); box.repaint();

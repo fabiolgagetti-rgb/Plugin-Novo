@@ -32,4 +32,15 @@ final class MrUi {
     static String pct(double v) {
         return Double.isNaN(v) ? "N/A" : String.format(java.util.Locale.US, "%.2f%%", v);
     }
+
+    /** Fragmento HTML com o status de conformidade colorido. */
+    static String statusHtml(AcrTolerances.Status st) {
+        String color;
+        switch (st) {
+            case CONFORME:     color = "#19783C"; break;   // verde
+            case NAO_CONFORME: color = "#AF2D2D"; break;   // vermelho
+            default:           color = "#787E88"; break;   // cinza
+        }
+        return " &ndash; <b><font color='" + color + "'>" + st.label + "</font></b>";
+    }
 }

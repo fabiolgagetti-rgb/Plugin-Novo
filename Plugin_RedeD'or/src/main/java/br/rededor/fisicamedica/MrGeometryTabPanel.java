@@ -40,9 +40,12 @@ public class MrGeometryTabPanel implements MrResults.Listener {
         else for (MrAcrAnalyser.MrResult r : res) {
             String head = r.label.isEmpty() ? "Série" : r.label;
             if (!r.found) { box.add(MrUi.line("<b>" + head + ":</b> " + r.message)); continue; }
-            box.add(MrUi.line("<b>" + head + "</b>"));
-            box.add(MrUi.line("&nbsp;&nbsp;Diagonal 1 (sup-esq → inf-dir): " + MrUi.mm(r.geomDiag1Mm)));
-            box.add(MrUi.line("&nbsp;&nbsp;Diagonal 2 (inf-esq → sup-dir): " + MrUi.mm(r.geomDiag2Mm)));
+            box.add(MrUi.line("<b>" + head + "</b> &nbsp;<font color='#787E88'>(diâmetro do phantom; nominal "
+                    + MrUi.num(AcrTolerances.MR_PHANTOM_DIAMETER_MM, 0) + " mm, tol. ±2%)</font>"));
+            box.add(MrUi.line("&nbsp;&nbsp;Diâmetro 45° (sup-esq → inf-dir): " + MrUi.mm(r.geomDiag1Mm)
+                    + MrUi.statusHtml(AcrTolerances.evalMrGeometry(r.geomDiag1Mm))));
+            box.add(MrUi.line("&nbsp;&nbsp;Diâmetro 135° (inf-esq → sup-dir): " + MrUi.mm(r.geomDiag2Mm)
+                    + MrUi.statusHtml(AcrTolerances.evalMrGeometry(r.geomDiag2Mm))));
             box.add(javax.swing.Box.createVerticalStrut(6));
         }
         box.revalidate(); box.repaint();

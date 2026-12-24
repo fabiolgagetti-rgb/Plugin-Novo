@@ -51,7 +51,8 @@ public class MrUniformityTabPanel implements MrResults.Listener {
             box.add(MrUi.line("&nbsp;&nbsp;Fundo (topo/base/esq/dir): "
                     + MrUi.num(r.bgTop,1) + " / " + MrUi.num(r.bgBot,1) + " / "
                     + MrUi.num(r.bgLeft,1) + " / " + MrUi.num(r.bgRight,1)));
-            box.add(MrUi.line("&nbsp;&nbsp;<b>Ghosting (PSG): " + MrUi.pct(r.psg) + "</b>"));
+            box.add(MrUi.line("&nbsp;&nbsp;<b>Ghosting (PSG): " + MrUi.pct(r.psg) + "</b>"
+                    + " (tol. ≤ 3%)" + MrUi.statusHtml(AcrTolerances.evalMrGhosting(r.psg))));
             box.add(javax.swing.Box.createVerticalStrut(6));
         }
         box.revalidate(); box.repaint();
