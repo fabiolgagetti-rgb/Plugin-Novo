@@ -50,7 +50,7 @@ public class TopPanel {
         // "Ressonância" fica reservada para a futura análise de RM.
         JTabbedPane modalityPane = new JTabbedPane();
         modalityPane.addTab("Tomografia", tabbedPane);
-        modalityPane.addTab("Ressonância", buildRessonanciaPlaceholder());
+        modalityPane.addTab("Ressonância", MrTopPanel.create());
 
         rootPanel.add(modalityPane, BorderLayout.CENTER);
         rootPanel.setPreferredSize(new Dimension(980, 700));
@@ -63,15 +63,5 @@ public class TopPanel {
         });
 
         return rootPanel;
-    }
-
-    /** Placeholder da super-aba Ressonância (análise de RM a implementar). */
-    private static JPanel buildRessonanciaPlaceholder() {
-        JPanel p = new JPanel(new BorderLayout());
-        javax.swing.JLabel l = new javax.swing.JLabel(
-                "Análise de Ressonância Magnética (a implementar).", javax.swing.SwingConstants.CENTER);
-        l.setForeground(UiKit.MUTED);
-        p.add(l, BorderLayout.CENTER);
-        return p;
     }
 }

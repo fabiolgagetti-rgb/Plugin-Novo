@@ -40,6 +40,24 @@ final class RoiPublisher {
         return added;
     }
 
+    /** Publica ROIs de RM (MrRoi) no ROI Manager; retorna quantas foram adicionadas. */
+    static int publishMr(List<MrAcrAnalyser.MrRoi> records) {
+        if (records == null || records.isEmpty()) return 0;
+        RoiManager manager = RoiManager.getInstance();
+        if (manager == null) manager = new RoiManager();
+        int added = 0;
+        for (MrAcrAnalyser.MrRoi record : records) {
+            if (record == null || record.roi == null || record.slice < 1) continue;
+            Roi roi = (Roi) record.roi.clone();
+            roi.setName(record.name + " (z=" + record.slice + ")");
+            roi.setPosition(record.slice);
+            manager.addRoi(roi);
+            added++;
+        }
+        manager.runCommand("Show All");
+        return added;
+    }
+
     /** Remove do ROI Manager as ROIs cujo nome contem o marcador de um teste. */
     static void removeByTestMarker(String testMarker) {
         RoiManager manager = RoiManager.getInstance();
