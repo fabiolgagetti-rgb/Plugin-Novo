@@ -79,29 +79,108 @@ final class DoseReport {
         Double kvp = parseNum(DicomProcessor.getTag(imgMeta, "0018,0060"));
         Double pitch = parseNum(DicomProcessor.getTag(imgMeta, "0018,9311"));
         Double coll = parseNum(DicomProcessor.getTag(imgMeta, "0018,9307"));
-        Event best = matchEvent(events, kvp, pitch, coll);
+
+        // Eventos compatíveis com a assinatura, em ordem de aquisição (sequência).
+        List<Event> compat = compatibleEvents(events, kvp, pitch, coll);
+        Event best;
+        boolean ambiguous = compat.size() > 1;
+        if (compat.isEmpty()) {
+            best = matchEvent(events, kvp, pitch, coll); // melhor aproximação
+        } else if (compat.size() == 1) {
+            best = compat.get(0);
+        } else {
+            // Desambigua pela ORDEM DE AQUISIÇÃO: o posto da série analisada entre
+            // as séries de mesma assinatura do estudo escolhe o k-ésimo evento
+            // compatível (também em ordem de sequência).
+            int rank = seriesAcquisitionRank(studyUid, imgMeta, kvp, pitch, coll);
+            if (rank < 0 || rank >= compat.size()) rank = 0;
+            best = compat.get(rank);
+            // Se o posto resolveu de forma única, não é mais ambíguo.
+            if (rank >= 0 && rank < compat.size()) ambiguous = false;
+        }
         if (best == null) return null;
 
         DoseValues v = new DoseValues();
         v.fromReport = true;
-        v.ambiguous = countCompatible(events, kvp, pitch, coll) > 1;
+        v.ambiguous = ambiguous;
         if (best.ctdiVol != null) v.ctdiVol = trimNum(best.ctdiVol);
         v.dlp = dlpByEvent.get(best.indexInSequence);
         return v;
     }
 
-    /** Quantos eventos têm a MESMA assinatura (kVp, pitch, colimação) da série. */
-    private static int countCompatible(List<Event> events, Double kvp, Double pitch, Double coll) {
-        if (kvp == null && pitch == null && coll == null) return events.size();
-        int n = 0;
+    /** Eventos com a mesma assinatura (kVp, pitch, colimação), em ordem de sequência. */
+    private static List<Event> compatibleEvents(List<Event> events, Double kvp, Double pitch, Double coll) {
+        List<Event> out = new ArrayList<>();
         for (Event e : events) {
             if (kvp != null && (e.kvp == null || Math.abs(e.kvp - kvp) > 0.5)) continue;
             if (pitch != null && (e.pitch == null || Math.abs(e.pitch - pitch) > 0.05)) continue;
             if (coll != null && (e.collimation == null || Math.abs(e.collimation - coll) > 0.5)) continue;
-            n++;
+            out.add(e);
         }
-        return n;
+        return out;
     }
+
+    /**
+     * Posto (0-based) da série analisada entre as séries de IMAGEM do mesmo
+     * estudo que compartilham a assinatura de aquisição (kVp, pitch, colimação),
+     * ordenadas por Acquisition Time e depois Series Number. Assim, a 1ª série
+     * de dada assinatura casa com o 1º evento compatível do relatório, a 2ª com
+     * o 2º, etc. Retorna -1 se não der para ordenar.
+     */
+    private static int seriesAcquisitionRank(String studyUid, String imgMeta,
+                                             Double kvp, Double pitch, Double coll) {
+        Map<String, Map<String, Map<String, Map<String, SeriesData>>>> data = DicomProcessor.patientData;
+        if (data == null) return -1;
+        String thisSeriesUid = DicomProcessor.getTag(imgMeta, "0020,000E");
+
+        List<String[]> rows = new ArrayList<>(); // {acqTime, seriesNumber, seriesUid}
+        for (Map<String, Map<String, Map<String, SeriesData>>> byStudy : data.values()) {
+            for (Map<String, Map<String, SeriesData>> byProtocol : byStudy.values()) {
+                for (Map<String, SeriesData> bySeries : byProtocol.values()) {
+                    for (SeriesData s : bySeries.values()) {
+                        if (s == null || s.getFiles().isEmpty()) continue;
+                        String meta = s.getMetadata(s.getFiles().get(0));
+                        if (isDoseReport(meta)) continue;                 // ignora o relatório
+                        if (notBlank(studyUid)) {
+                            String st = DicomProcessor.getTag(meta, "0020,000D");
+                            if (notBlank(st) && !st.trim().equals(studyUid.trim())) continue;
+                        }
+                        // Mesma assinatura?
+                        Double k = parseNum(DicomProcessor.getTag(meta, "0018,0060"));
+                        Double p = parseNum(DicomProcessor.getTag(meta, "0018,9311"));
+                        Double c = parseNum(DicomProcessor.getTag(meta, "0018,9307"));
+                        if (kvp != null && (k == null || Math.abs(k - kvp) > 0.5)) continue;
+                        if (pitch != null && (p == null || Math.abs(p - pitch) > 0.05)) continue;
+                        if (coll != null && (c == null || Math.abs(c - coll) > 0.5)) continue;
+                        String acq = DicomProcessor.getTag(meta, "0008,0032");
+                        String num = DicomProcessor.getTag(meta, "0020,0011");
+                        rows.add(new String[]{acq == null ? "" : acq.trim(),
+                                              num == null ? "" : num.trim(),
+                                              DicomProcessor.getTag(meta, "0020,000E")});
+                    }
+                }
+            }
+        }
+        if (rows.isEmpty()) return -1;
+        rows.sort((x, y) -> {
+            int c = compareNum(x[0], y[0]);            // Acquisition Time
+            if (c != 0) return c;
+            return compareNum(x[1], y[1]);             // Series Number
+        });
+        for (int i = 0; i < rows.size(); i++) {
+            String uid = rows.get(i)[2];
+            if (uid != null && uid.trim().equals(thisSeriesUid == null ? "" : thisSeriesUid.trim())) return i;
+        }
+        return -1;
+    }
+
+    private static int compareNum(String a, String b) {
+        Double da = parseNum(a), db = parseNum(b);
+        if (da != null && db != null) return Double.compare(da, db);
+        return String.valueOf(a).compareTo(String.valueOf(b));
+    }
+
+
 
     // ------------------------------------------------------------------
     // Localização do relatório de dose
