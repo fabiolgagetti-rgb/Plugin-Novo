@@ -78,6 +78,14 @@ class XyChartPanel extends ChartPanel {
         plot.setDomainGridlinePaint(new Color(225, 228, 232));
         plot.setRangeGridlinePaint(new Color(225, 228, 232));
         plot.setOutlinePaint(new Color(210, 215, 222));
+        // Eixo Y auto-escala aos dados (NÃO força o zero): sinais de RM têm
+        // offset grande (~33000) e pouca modulação; incluir o zero achataria a
+        // curva. Uma pequena margem deixa a curva respirável.
+        org.jfree.chart.axis.NumberAxis yAxis = (org.jfree.chart.axis.NumberAxis) plot.getRangeAxis();
+        yAxis.setAutoRangeIncludesZero(false);
+        yAxis.setAutoRangeStickyZero(false);
+        yAxis.setUpperMargin(0.08);
+        yAxis.setLowerMargin(0.08);
     }
 
     /** Uma curva (nome + pares x,y). */

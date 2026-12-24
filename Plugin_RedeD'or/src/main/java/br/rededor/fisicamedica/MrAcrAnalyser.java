@@ -87,6 +87,7 @@ public class MrAcrAnalyser {
 
         public double rotationDeg = Double.NaN;        // rotação aplicada à cópia
         public List<MrRoi> rois = new ArrayList<>();
+        public String excelLine = "";                  // linha de resultados (TSV, vírgula decimal)
     }
 
     // ------------------------------------------------------------------
@@ -176,19 +177,14 @@ public class MrAcrAnalyser {
 
         PhantomGeom g = detectPhantom(ls, 1);
         if (!g.ok) { r.message = "Phantom não localizado na fatia 1."; return r; }
-        r.rotationDeg = g.rotationDeg;
 
-        // Corrige a rotação na cópia de processamento (todas as fatias).
-        if (Math.abs(g.rotationDeg) > 0.01) {
-            for (int z = 1; z <= ls.stack.getSize(); z++) {
-                ls.stack.getProcessor(z).setInterpolationMethod(ImageProcessor.BILINEAR);
-                ls.stack.getProcessor(z).rotate(g.rotationDeg);
-            }
-            // Recalcula a geometria na imagem já alinhada.
-            g = detectPhantom(ls, 1);
-            if (!g.ok) { r.message = "Falha ao realinhar o phantom."; return r; }
-            r.rotationDeg = g.rotationDeg; // ~0 agora
-        }
+        // Rotação do phantom medida pela inclinação do SLOT de espessura. NÃO
+        // rotacionamos a imagem (isso desalinhava outras fatias); em vez disso,
+        // cada teste amostra ACOMPANHANDO a inclinação local (ROIs seguem o
+        // slot/barras), como pede a especificação.
+        double slotAngle = measureSlotAngle(ls, g);
+        r.rotationDeg = Double.isNaN(slotAngle) ? 0.0 : slotAngle;
+        g.rotationDeg = r.rotationDeg;
 
         measureSliceThickness(ls, g, r);
 
@@ -204,7 +200,36 @@ public class MrAcrAnalyser {
         if (r.numSlices >= 7) measureUniformity(ls, r, 7);
 
         r.found = true;
+        r.excelLine = buildExcelLine(r);
         return r;
+    }
+
+    /** Linha de resultados (TSV, vírgula decimal) para colar em planilha. */
+    private static String buildExcelLine(MrResult r) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(r.label.isEmpty() ? "Serie" : r.label).append('\t');
+        sb.append(tsv(r.fwhmSupMm)).append('\t');
+        sb.append(tsv(r.fwhmInfMm)).append('\t');
+        sb.append(tsv(r.sliceThicknessMm)).append('\t');
+        sb.append(tsv(r.posDiff1Mm)).append('\t');
+        sb.append(r.numSlices == 11 ? tsv(r.posDiff11Mm) : "N/A").append('\t');
+        sb.append(tsv(r.geomDiag1Mm)).append('\t');
+        sb.append(tsv(r.geomDiag2Mm)).append('\t');
+        sb.append(tsv(r.piu)).append('\t');
+        sb.append(tsv(r.snr)).append('\t');
+        sb.append(tsv(r.psg));
+        return sb.toString();
+    }
+
+    static String excelHeader() {
+        return "Serie\tFWHM_Sup_mm\tFWHM_Inf_mm\tEspessura_mm\tPosicao_F1_mm\tPosicao_F11_mm"
+                + "\tGeom_Diag1_mm\tGeom_Diag2_mm\tPIU_%\tSNR\tPSG_%";
+    }
+
+    /** Número com vírgula decimal (padrão BR) ou "N/A". */
+    private static String tsv(double v) {
+        if (Double.isNaN(v)) return "N/A";
+        return String.format(java.util.Locale.US, "%.3f", v).replace('.', ',');
     }
 
     // ------------------------------------------------------------------
@@ -290,41 +315,74 @@ public class MrAcrAnalyser {
         int[] slot = findDarkSlot(ip, g);     // {xa, xb, yTop, yBot}
         if (slot == null) { r.message = "Slot de espessura não localizado."; return; }
         int yTop = slot[2], yBot = slot[3];
-        int yMid = (yTop + yBot) / 2;
+        int slotHalf = Math.max(2, (yBot - yTop) / 2);
+
+        // Linha central do slot (acompanha a inclinação do phantom). As duas
+        // rampas são bandas acima e abaixo dessa linha; a amostragem segue o
+        // tilt, por isso a ROI não "sobe de um lado e desce do outro".
+        double[] line = fitSlotCenterline(ip, g);
+        double slope = (line != null) ? line[0] : 0.0;
+        double x0 = (line != null) ? line[2] : g.bxPx;
+        double y0 = (line != null) ? line[1] : (yTop + yBot) / 2.0;
+
+        // Extensão horizontal real do slot (por banda central), com inset.
         int thr = otsuThreshold(ip);
+        int[] ext = darkBandExtent(ip, g, thr, (yTop + yBot) / 2 - 1, (yTop + yBot) / 2 + 1, px);
+        int xa = ext[0], xb = ext[1];
 
-        // Extensão horizontal REAL do slot em cada banda (superior/inferior),
-        // detectada por banda. Isso compensa pequenas inclinações/distorções do
-        // phantom: cada rampa usa o seu próprio intervalo de colunas escuras,
-        // em vez de um retângulo único que sairia da estrutura de um dos lados.
-        int supTop = yTop + 1, supBot = Math.max(supTop + 1, yMid - 1);
-        int infTop = yMid + 1, infBot = Math.max(infTop + 1, yBot - 1);
-        int[] supX = darkBandExtent(ip, g, thr, supTop, supBot, px);
-        int[] infX = darkBandExtent(ip, g, thr, infTop, infBot, px);
-
-        double[] profSup = bandColumnProfile(ip, supX[0], supX[1], supTop, supBot - supTop + 1);
-        double[] profInf = bandColumnProfile(ip, infX[0], infX[1], infTop, infBot - infTop + 1);
+        // Metade superior: do topo do slot até a linha central; inferior: da
+        // linha central ao fundo. Offsets relativos à linha central (tilted).
+        double[] profSup = tiltedBandProfile(ip, xa, xb, slope, x0, y0, -slotHalf, -1);
+        double[] profInf = tiltedBandProfile(ip, xa, xb, slope, x0, y0, 1, slotHalf);
 
         r.maxSup = maxOf(profSup);
         r.maxInf = maxOf(profInf);
-        // Meia-altura relativa ao piso do slot (contraste baixo): floor + (max-floor)/2.
         r.fwhmSupMm = fwhmAboveFloor(profSup) * px;
         r.fwhmInfMm = fwhmAboveFloor(profInf) * px;
 
-        // Perfis para o gráfico (eixo em mm).
         r.thkProfSupX = axisMm(profSup.length, px); r.thkProfSupY = profSup;
         r.thkProfInfX = axisMm(profInf.length, px); r.thkProfInfY = profInf;
 
-        // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf).
         if (!Double.isNaN(r.fwhmSupMm) && !Double.isNaN(r.fwhmInfMm)
                 && (r.fwhmSupMm + r.fwhmInfMm) > 0) {
             r.sliceThicknessMm = 0.2 * (r.fwhmSupMm * r.fwhmInfMm) / (r.fwhmSupMm + r.fwhmInfMm);
         }
 
-        r.rois.add(new MrRoi(new Roi(supX[0], supTop, supX[1] - supX[0], supBot - supTop + 1),
+        // ROIs seguindo o tilt (polígono), para inspeção no ROI Manager.
+        r.rois.add(new MrRoi(tiltedBandRoi(xa, xb, slope, x0, y0, -slotHalf, -1),
                 "Espessura | Rampa superior", 1, "Espessura"));
-        r.rois.add(new MrRoi(new Roi(infX[0], infTop, infX[1] - infX[0], infBot - infTop + 1),
+        r.rois.add(new MrRoi(tiltedBandRoi(xa, xb, slope, x0, y0, 1, slotHalf),
                 "Espessura | Rampa inferior", 1, "Espessura"));
+    }
+
+    /**
+     * Perfil horizontal de uma banda que ACOMPANHA a linha central inclinada:
+     * para cada coluna x, a média das linhas y entre yc+offTop e yc+offBot,
+     * onde yc = y0 + slope*(x - x0).
+     */
+    private static double[] tiltedBandProfile(ImageProcessor ip, int xa, int xb,
+                                              double slope, double x0, double y0, int offTop, int offBot) {
+        int len = xb - xa + 1;
+        double[] prof = new double[Math.max(0, len)];
+        for (int i = 0; i < len; i++) {
+            int x = xa + i;
+            double yc = y0 + slope * (x - x0);
+            int ya = (int) Math.round(yc + offTop), yb = (int) Math.round(yc + offBot);
+            ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
+            double s = 0; int c = 0;
+            for (int y = ya; y <= yb; y++) { s += ip.getf(x, y); c++; }
+            prof[i] = c > 0 ? s / c : 0;
+        }
+        return prof;
+    }
+
+    /** ROI poligonal (4 vértices) de uma banda inclinada, para visualização. */
+    private static Roi tiltedBandRoi(int xa, int xb, double slope, double x0, double y0, int offTop, int offBot) {
+        double yA0 = y0 + slope * (xa - x0), yB0 = y0 + slope * (xb - x0);
+        int[] xs = {xa, xb, xb, xa};
+        int[] ys = {(int) Math.round(yA0 + offTop), (int) Math.round(yB0 + offTop),
+                    (int) Math.round(yB0 + offBot), (int) Math.round(yA0 + offBot)};
+        return new ij.gui.PolygonRoi(xs, ys, 4, Roi.POLYGON);
     }
 
     /**
@@ -426,7 +484,9 @@ public class MrAcrAnalyser {
         }
 
         if (Double.isNaN(lenL) || Double.isNaN(lenR)) return Double.NaN;
-        return lenL - lenR;
+        // Manual ACR de RM: o desvio de posição de corte é (comprimento esq -
+        // comprimento dir) DIVIDIDO POR 2 antes de comparar com a tolerância.
+        return (lenL - lenR) / 2.0;
     }
 
     /** Perfil vertical médio (faixa bandW em x) de yTop a yBot. */
@@ -701,6 +761,73 @@ public class MrAcrAnalyser {
         double s = 0; long n = 0;
         for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { s += ip.getf(x, y); n++; }
         return n > 0 ? s / n : Double.NaN;
+    }
+
+    /**
+     * Ângulo de rotação do phantom (graus), medido pela inclinação da linha
+     * central do SLOT escuro de espessura. Para cada coluna dentro da faixa
+     * central, acha o centro vertical do run escuro e ajusta uma reta
+     * (mínimos quadrados); a inclinação dá o ângulo. NaN se não detectar o slot.
+     */
+    private static double measureSlotAngle(Loaded ls, PhantomGeom g) {
+        double[] line = fitSlotCenterline(ls.stack.getProcessor(1), g);
+        if (line == null) return Double.NaN;
+        return Math.toDegrees(Math.atan(line[0]));
+    }
+
+    /**
+     * Ajusta uma reta à linha central do SLOT escuro de espessura e retorna
+     * {slope, yAtX0, x0}, onde y(x) = yAtX0 + slope*(x - x0). Para cada coluna,
+     * usa o centro do MAIOR run escuro próximo ao centro do phantom (ignora runs
+     * curtos e o septo vertical das barras). Rejeita outliers por mediana dos
+     * centros antes do ajuste. Null se não detectar o slot.
+     */
+    private static double[] fitSlotCenterline(ImageProcessor ip, PhantomGeom g) {
+        int thr = otsuThreshold(ip);
+        int x0 = (int) Math.round(g.bxPx + 0.18 * g.wPx);
+        int x1 = (int) Math.round(g.bxPx + 0.82 * g.wPx);
+        x0 = Math.max(0, x0); x1 = Math.min(ip.getWidth() - 1, x1);
+        int ya = (int) Math.round(g.cyPx - 0.16 * g.hPx);
+        int yb = (int) Math.round(g.cyPx + 0.16 * g.hPx);
+        ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
+
+        int cols = x1 - x0 + 1;
+        double[] yc = new double[cols];
+        boolean[] ok = new boolean[cols];
+        for (int i = 0; i < cols; i++) {
+            int x = x0 + i;
+            // Maior run escuro contíguo na faixa (o slot é o mais largo).
+            int bestA = -1, bestB = -1, bestLen = 0, runA = -1;
+            for (int y = ya; y <= yb; y++) {
+                boolean dark = ip.getf(x, y) < thr;
+                if (dark) { if (runA < 0) runA = y; }
+                else { if (runA >= 0) { int len = y - runA; if (len > bestLen) { bestLen = len; bestA = runA; bestB = y - 1; } runA = -1; } }
+            }
+            if (runA >= 0) { int len = yb - runA + 1; if (len > bestLen) { bestLen = len; bestA = runA; bestB = yb; } }
+            if (bestLen >= 4) { yc[i] = (bestA + bestB) / 2.0; ok[i] = true; }
+        }
+        // Mediana dos centros válidos para rejeitar outliers (septo, caixa).
+        java.util.List<Double> vals = new java.util.ArrayList<>();
+        for (int i = 0; i < cols; i++) if (ok[i]) vals.add(yc[i]);
+        if (vals.size() < 20) return null;
+        java.util.Collections.sort(vals);
+        double med = vals.get(vals.size() / 2);
+        double tol = Math.max(4, 0.03 * g.hPx);
+
+        double sx = 0, sy = 0, sxx = 0, sxy = 0; int m = 0;
+        for (int i = 0; i < cols; i++) {
+            if (!ok[i] || Math.abs(yc[i] - med) > tol) continue;
+            double xv = x0 + i;
+            sx += xv; sy += yc[i]; sxx += xv * xv; sxy += xv * yc[i]; m++;
+        }
+        if (m < 20) return null;
+        double denom = m * sxx - sx * sx;
+        if (Math.abs(denom) < 1e-9) return null;
+        double slope = (m * sxy - sx * sy) / denom;
+        double intercept = (sy - slope * sx) / m;      // y em x=0
+        double yAtX0 = intercept + slope * x0;
+        if (Math.abs(Math.toDegrees(Math.atan(slope))) > 15) return null;
+        return new double[]{slope, yAtX0, x0};
     }
 
     /**
