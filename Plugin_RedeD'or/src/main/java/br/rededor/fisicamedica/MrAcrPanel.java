@@ -107,8 +107,17 @@ public class MrAcrPanel {
             summaryBox.add(line(String.format(java.util.Locale.US,
                     "<b>%s</b> (%d fatias, rotação %.2f°)", head, r.numSlices, r.rotationDeg), UiKit.TEXT));
             summaryBox.add(line(String.format(java.util.Locale.US,
-                    "&nbsp;&nbsp;Espessura de corte: <b>%s</b> &nbsp;|&nbsp; FWHM sup: %s &nbsp;|&nbsp; FWHM inf: %s",
+                    "&nbsp;&nbsp;Espessura de corte: <b>%s</b> &nbsp;(FWHM sup %s, inf %s)",
                     fmt(r.sliceThicknessMm, "mm"), fmt(r.fwhmSupMm, "mm"), fmt(r.fwhmInfMm, "mm")), UiKit.TEXT));
+            summaryBox.add(line(String.format(java.util.Locale.US,
+                    "&nbsp;&nbsp;Posição de corte: F1 %s &nbsp;|&nbsp; F11 %s",
+                    fmt(r.posDiff1Mm, "mm"), fmt(r.posDiff11Mm, "mm")), UiKit.TEXT));
+            summaryBox.add(line(String.format(java.util.Locale.US,
+                    "&nbsp;&nbsp;Geometria: diag1 %s &nbsp;|&nbsp; diag2 %s",
+                    fmt(r.geomDiag1Mm, "mm"), fmt(r.geomDiag2Mm, "mm")), UiKit.TEXT));
+            summaryBox.add(line(String.format(java.util.Locale.US,
+                    "&nbsp;&nbsp;Uniformidade: PIU %s &nbsp;|&nbsp; SNR %s &nbsp;|&nbsp; Ghosting %s",
+                    fmtPct(r.piu), fmt1(r.snr), fmtPct(r.psg)), UiKit.TEXT));
             summaryBox.add(javax.swing.Box.createVerticalStrut(6));
         }
         summaryBox.revalidate();
@@ -126,6 +135,14 @@ public class MrAcrPanel {
     private static String fmt(double v, String unit) {
         if (Double.isNaN(v)) return "N/A";
         return String.format(java.util.Locale.US, "%.3f %s", v, unit).trim();
+    }
+
+    private static String fmt1(double v) {
+        return Double.isNaN(v) ? "N/A" : String.format(java.util.Locale.US, "%.1f", v);
+    }
+
+    private static String fmtPct(double v) {
+        return Double.isNaN(v) ? "N/A" : String.format(java.util.Locale.US, "%.2f%%", v);
     }
 
     private static void status(String text, Color color) {

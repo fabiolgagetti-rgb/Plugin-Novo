@@ -62,6 +62,20 @@ public class MrAcrAnalyser {
         public double maxInf = Double.NaN;
         public double sliceThicknessMm = Double.NaN;  // método ACR
 
+        // Posição de corte (diferença L-R das barras), fatias 1 e 11
+        public double posDiff1Mm = Double.NaN;
+        public double posDiff11Mm = Double.NaN;
+
+        // Exatidão geométrica (fatia 5): duas diagonais do quadrado
+        public double geomDiag1Mm = Double.NaN;  // sup-esq a inf-dir
+        public double geomDiag2Mm = Double.NaN;  // inf-esq a sup-dir
+
+        // Uniformidade / ghosting (fatia 7)
+        public double meanLarge = Double.NaN, sdLarge = Double.NaN, snr = Double.NaN;
+        public double maxRoiVal = Double.NaN, minRoiVal = Double.NaN, piu = Double.NaN;
+        public double bgTop = Double.NaN, bgBot = Double.NaN, bgLeft = Double.NaN, bgRight = Double.NaN;
+        public double psg = Double.NaN;  // ghosting (%)
+
         public double rotationDeg = Double.NaN;        // rotação aplicada à cópia
         public List<MrRoi> rois = new ArrayList<>();
     }
@@ -164,6 +178,18 @@ public class MrAcrAnalyser {
         }
 
         measureSliceThickness(ls, g, r);
+
+        // Posição de corte: fatia 1 sempre; fatia 11 quando houver 11 fatias.
+        r.posDiff1Mm = measurePositionDiff(ls, g, 1);
+        if (r.numSlices == 11) {
+            PhantomGeom g11 = detectPhantom(ls, 11);
+            if (g11.ok) r.posDiff11Mm = measurePositionDiff(ls, g11, 11);
+        }
+        // Exatidão geométrica: fatia 5 (se existir).
+        if (r.numSlices >= 5) measureGeometry(ls, r, 5);
+        // Uniformidade / ghosting: fatia 7 (se existir).
+        if (r.numSlices >= 7) measureUniformity(ls, r, 7);
+
         r.found = true;
         return r;
     }
@@ -276,6 +302,237 @@ public class MrAcrAnalyser {
                 "Espessura | Rampa superior", 1, "Espessura"));
         r.rois.add(new MrRoi(new Roi(sxa, yMid + 1, sxb - sxa, Math.max(2, yBot - yMid - 1)),
                 "Espessura | Rampa inferior", 1, "Espessura"));
+    }
+
+    // ------------------------------------------------------------------
+    // Posição de corte (fatias 1 e 11): diferença de comprimento das barras
+    // ------------------------------------------------------------------
+
+    /**
+     * Mede a diferença de comprimento (L-R, em mm) das duas barras de posição de
+     * corte, na fatia dada. Referência: o centro do slot escuro de espessura.
+     * Dois perfis verticais em centerX ± 2.5mm, na faixa 50..80mm acima do
+     * centro, e o comprimento de cada barra é o cruzamento subpixel da
+     * meia-altura (borda inferior da barra brilhante contra o slot escuro).
+     *
+     * Cada fatia é analisada de forma independente (geometria local), como pede
+     * a especificação: a barra da fatia 11 não usa coordenadas da fatia 1.
+     */
+    private static double measurePositionDiff(Loaded ls, PhantomGeom g, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        double px = ls.px, py = ls.py;
+
+        // Localiza o SEPTO escuro vertical no topo do phantom (gap entre as duas
+        // barras). É uma referência local e independente em cada fatia (atende
+        // ao requisito de não usar coordenadas da fatia 1 na fatia 11).
+        int thr = otsuThreshold(ip);
+        int yA = (int) Math.round(g.byPx + 0.02 * g.hPx);
+        int yB = (int) Math.round(g.byPx + 0.24 * g.hPx);
+        yA = Math.max(0, yA); yB = Math.min(ip.getHeight() - 1, yB);
+        int xA = (int) Math.round(g.cxPx - 0.15 * g.wPx);
+        int xB = (int) Math.round(g.cxPx + 0.15 * g.wPx);
+        xA = Math.max(0, xA); xB = Math.min(ip.getWidth() - 1, xB);
+
+        // Coluna de maior "run" escuro = centro do septo.
+        int bestX = -1, bestDark = -1;
+        for (int x = xA; x <= xB; x++) {
+            int d = 0;
+            for (int y = yA; y <= yB; y++) if (ip.getf(x, y) < thr) d++;
+            if (d > bestDark) { bestDark = d; bestX = x; }
+        }
+        if (bestX < 0 || bestDark < (yB - yA) * 0.3) return Double.NaN;
+
+        // Largura do septo (colunas contíguas com run escuro comparável) -> centro.
+        int xLs = bestX, xRs = bestX;
+        int minRun = (int) Math.round(bestDark * 0.6);
+        while (xLs > xA && darkRun(ip, xLs - 1, yA, yB, thr) >= minRun) xLs--;
+        while (xRs < xB && darkRun(ip, xRs + 1, yA, yB, thr) >= minRun) xRs++;
+        double centerX = (xLs + xRs) / 2.0;
+
+        // As barras de sinal ficam logo abaixo do septo; mede a borda inferior
+        // (cruzamento de meia-altura) de cada barra em centerX ± 2.5mm.
+        int yTop = yA;
+        int yBot = yB + (int) Math.round(10.0 / py);  // estende um pouco abaixo
+        yBot = Math.min(ip.getHeight() - 1, yBot);
+        int bandW = Math.max(2, (int) Math.round(5.0 / px));
+        int xL = (int) Math.round(centerX - 2.5 / px);
+        int xR = (int) Math.round(centerX + 2.5 / px);
+
+        double lenL = verticalEdge(ip, xL, yTop, yBot, bandW) * py;
+        double lenR = verticalEdge(ip, xR, yTop, yBot, bandW) * py;
+        if (Double.isNaN(lenL) || Double.isNaN(lenR)) return Double.NaN;
+        return lenL - lenR;
+    }
+
+    private static int darkRun(ImageProcessor ip, int x, int yA, int yB, int thr) {
+        int d = 0;
+        for (int y = yA; y <= yB; y++) if (ip.getf(x, y) < thr) d++;
+        return d;
+    }
+
+    /**
+     * Posição subpixel (em amostras a partir de yTop) do cruzamento da
+     * meia-altura num perfil vertical médio de largura bandW centrado em xc.
+     */
+    private static double verticalEdge(ImageProcessor ip, int xc, int yTop, int yBot, int bandW) {
+        int len = yBot - yTop + 1;
+        if (len < 3) return Double.NaN;
+        double[] prof = new double[len];
+        double mn = Double.MAX_VALUE, mx = -Double.MAX_VALUE;
+        int x0 = Math.max(0, xc - bandW / 2), x1 = Math.min(ip.getWidth() - 1, xc + bandW / 2);
+        for (int i = 0; i < len; i++) {
+            double s = 0; int c = 0;
+            for (int x = x0; x <= x1; x++) { s += ip.getf(x, yTop + i); c++; }
+            prof[i] = s / c;
+            if (prof[i] < mn) mn = prof[i];
+            if (prof[i] > mx) mx = prof[i];
+        }
+        if (mx - mn < 1e-6) return Double.NaN;
+        double half = (mn + mx) / 2.0;
+        // Primeiro cruzamento (subindo) de baixo-contraste -> borda da barra.
+        for (int i = 0; i < len - 1; i++) {
+            if ((prof[i] <= half && prof[i + 1] >= half) || (prof[i] >= half && prof[i + 1] <= half)) {
+                return i + Math.abs(half - prof[i]) / Math.abs(prof[i + 1] - prof[i]);
+            }
+        }
+        return Double.NaN;
+    }
+
+    // ------------------------------------------------------------------
+    // Exatidão geométrica (fatia 5): diagonais do quadrado
+    // ------------------------------------------------------------------
+
+    /**
+     * Mede as duas diagonais do quadrado escuro central (insert de geometria).
+     * Segmenta o quadrado (região escura central), acha os 4 cantos por soma e
+     * diferença de coordenadas e mede as duas diagonais em mm.
+     */
+    private static void measureGeometry(Loaded ls, MrResult r, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        PhantomGeom g = detectPhantom(ls, slice);
+        if (!g.ok) return;
+        int thr = otsuThreshold(ip);
+        int xa = (int) Math.round(g.bxPx + 0.10 * g.wPx), xb = (int) Math.round(g.bxPx + 0.90 * g.wPx);
+        int ya = (int) Math.round(g.byPx + 0.12 * g.hPx), yb = (int) Math.round(g.byPx + 0.92 * g.hPx);
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
+
+        // Cantos do quadrado escuro: entre os pixels escuros, os extremos de
+        // (x+y) e (x-y) dão os 4 cantos (TL, BR, BL, TR).
+        double minSum = Double.MAX_VALUE, maxSum = -Double.MAX_VALUE;
+        double minDiff = Double.MAX_VALUE, maxDiff = -Double.MAX_VALUE;
+        int tlx=0,tly=0, brx=0,bry=0, blx=0,bly=0, trx=0,trY=0;
+        boolean any = false;
+        for (int y = ya; y <= yb; y++) {
+            for (int x = xa; x <= xb; x++) {
+                if (ip.getf(x, y) >= thr) continue;   // só pixels escuros (quadrado)
+                any = true;
+                double sum = x + y, diff = x - y;
+                if (sum < minSum) { minSum = sum; tlx = x; tly = y; }
+                if (sum > maxSum) { maxSum = sum; brx = x; bry = y; }
+                if (diff < minDiff) { minDiff = diff; blx = x; bly = y; }
+                if (diff > maxDiff) { maxDiff = diff; trx = x; trY = y; }
+            }
+        }
+        if (!any) return;
+        double px = ls.px, py = ls.py;
+        r.geomDiag1Mm = dist(tlx, tly, brx, bry, px, py);  // TL -> BR
+        r.geomDiag2Mm = dist(blx, bly, trx, trY, px, py);  // BL -> TR
+        r.rois.add(new MrRoi(new Line(tlx, tly, brx, bry), "Geometria | Diagonal 1", slice, "Geometria"));
+        r.rois.add(new MrRoi(new Line(blx, bly, trx, trY), "Geometria | Diagonal 2", slice, "Geometria"));
+    }
+
+    private static double dist(double x0, double y0, double x1, double y1, double px, double py) {
+        double dx = (x1 - x0) * px, dy = (y1 - y0) * py;
+        return Math.hypot(dx, dy);
+    }
+
+    // ------------------------------------------------------------------
+    // Uniformidade (PIU) e ghosting (PSG) - fatia 7
+    // ------------------------------------------------------------------
+
+    private static void measureUniformity(Loaded ls, MrResult r, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        PhantomGeom g = detectPhantom(ls, slice);
+        if (!g.ok) return;
+        double px = ls.px;
+        double cx = g.cxPx, cy = g.cyPx + 2.0 / ls.py;   // leve offset como na macro
+
+        double rLarge = Math.sqrt(20000.0 / Math.PI) / px;   // ROI grande ~200 cm2? (20000 mm2)
+        double rSmall = Math.sqrt(100.0 / Math.PI) / px;     // ROI pequena 100 mm2
+
+        // ROI grande central -> média, SD, SNR.
+        double[] big = ovalStats(ip, cx, cy, rLarge);
+        r.meanLarge = big[0]; r.sdLarge = big[1];
+        r.snr = (r.sdLarge > 0) ? r.meanLarge / r.sdLarge : Double.NaN;
+        r.rois.add(new MrRoi(oval(cx, cy, rLarge), "Uniformidade | ROI grande", slice, "Uniformidade"));
+
+        // Busca das ROIs pequenas de máximo e mínimo (sinal médio local) dentro
+        // da ROI grande: percorre com passo pequeno e mede média local.
+        double rSearch = rLarge - rSmall;
+        double maxV = -Double.MAX_VALUE, minV = Double.MAX_VALUE;
+        double maxX = cx, maxY = cy, minX = cx, minY = cy;
+        int step = Math.max(1, (int) Math.round(rSmall / 2));
+        for (int y = (int) (cy - rSearch); y <= cy + rSearch; y += step) {
+            for (int x = (int) (cx - rSearch); x <= cx + rSearch; x += step) {
+                if (Math.hypot(x - cx, y - cy) > rSearch) continue;
+                double m = ovalStats(ip, x, y, rSmall)[0];
+                if (m > maxV) { maxV = m; maxX = x; maxY = y; }
+                if (m < minV) { minV = m; minX = x; minY = y; }
+            }
+        }
+        r.maxRoiVal = maxV; r.minRoiVal = minV;
+        if (maxV + minV != 0) r.piu = 100.0 * (1.0 - (maxV - minV) / (maxV + minV));
+        r.rois.add(new MrRoi(oval(maxX, maxY, rSmall), "Uniformidade | ROI máx", slice, "Uniformidade"));
+        r.rois.add(new MrRoi(oval(minX, minY, rSmall), "Uniformidade | ROI mín", slice, "Uniformidade"));
+
+        // Ghosting: 4 ROIs retangulares de fundo (fora do phantom), 80x10mm a 105mm.
+        double wbg = 80.0 / px, hbg = 10.0 / ls.py, dist = 105.0 / ls.py;
+        r.bgTop = rectMean(ip, cx - wbg / 2, g.cyPx - dist - hbg / 2, wbg, hbg);
+        r.bgBot = rectMean(ip, cx - wbg / 2, g.cyPx + dist - hbg / 2, wbg, hbg);
+        r.bgLeft = rectMean(ip, g.cxPx - dist - hbg / 2, cy - wbg / 2, hbg, wbg);
+        r.bgRight = rectMean(ip, g.cxPx + dist - hbg / 2, cy - wbg / 2, hbg, wbg);
+        r.rois.add(new MrRoi(new Roi((int)(cx - wbg/2), (int)(g.cyPx - dist - hbg/2), (int)wbg, (int)hbg),
+                "Ghosting | Fundo topo", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(cx - wbg/2), (int)(g.cyPx + dist - hbg/2), (int)wbg, (int)hbg),
+                "Ghosting | Fundo base", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(g.cxPx - dist - hbg/2), (int)(cy - wbg/2), (int)hbg, (int)wbg),
+                "Ghosting | Fundo esquerda", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(g.cxPx + dist - hbg/2), (int)(cy - wbg/2), (int)hbg, (int)wbg),
+                "Ghosting | Fundo direita", slice, "Ghosting"));
+        if (!Double.isNaN(r.meanLarge) && r.meanLarge != 0) {
+            r.psg = 100.0 * Math.abs(((r.bgLeft + r.bgRight) - (r.bgTop + r.bgBot)) / (2.0 * r.meanLarge));
+        }
+    }
+
+    private static ij.gui.OvalRoi oval(double cx, double cy, double rPx) {
+        return new ij.gui.OvalRoi((int) Math.round(cx - rPx), (int) Math.round(cy - rPx),
+                (int) Math.round(2 * rPx), (int) Math.round(2 * rPx));
+    }
+
+    private static double[] ovalStats(ImageProcessor ip, double cx, double cy, double rPx) {
+        double sum = 0, sumSq = 0; long n = 0;
+        int x0 = (int) (cx - rPx), x1 = (int) (cx + rPx), y0 = (int) (cy - rPx), y1 = (int) (cy + rPx);
+        for (int y = Math.max(0, y0); y <= Math.min(ip.getHeight() - 1, y1); y++) {
+            for (int x = Math.max(0, x0); x <= Math.min(ip.getWidth() - 1, x1); x++) {
+                if (Math.hypot(x - cx, y - cy) > rPx) continue;
+                double v = ip.getf(x, y);
+                sum += v; sumSq += v * v; n++;
+            }
+        }
+        if (n == 0) return new double[]{Double.NaN, Double.NaN};
+        double mean = sum / n;
+        double var = Math.max(0, sumSq / n - mean * mean);
+        return new double[]{mean, Math.sqrt(var)};
+    }
+
+    private static double rectMean(ImageProcessor ip, double rx, double ry, double rw, double rh) {
+        int x0 = Math.max(0, (int) Math.round(rx)), y0 = Math.max(0, (int) Math.round(ry));
+        int x1 = Math.min(ip.getWidth() - 1, (int) Math.round(rx + rw));
+        int y1 = Math.min(ip.getHeight() - 1, (int) Math.round(ry + rh));
+        double s = 0; long n = 0;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { s += ip.getf(x, y); n++; }
+        return n > 0 ? s / n : Double.NaN;
     }
 
     /**
