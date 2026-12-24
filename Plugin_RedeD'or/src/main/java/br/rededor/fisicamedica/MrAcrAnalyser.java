@@ -80,7 +80,13 @@ public class MrAcrAnalyser {
         Loaded ls = new Loaded();
         ImageStack stack = new ImageStack();
         Calibration cal = null;
-        for (File f : sd.getFiles()) {
+        // Garante a ordem anatômica (Instance Number), não a ordem alfabética
+        // dos nomes de arquivo (I10, I100, I110, I20...). Reproduz o que a árvore
+        // de séries faz ao montar o stack.
+        List<File> files = new ArrayList<>(sd.getFiles());
+        files.sort((a, b) -> Integer.compare(
+                instanceNumber(sd.getMetadata(a)), instanceNumber(sd.getMetadata(b))));
+        for (File f : files) {
             ImagePlus imp = new ImagePlus(f.getAbsolutePath());
             if (imp.getWidth() == 0) continue;
             if (cal == null) cal = imp.getCalibration();
@@ -91,6 +97,12 @@ public class MrAcrAnalyser {
         ls.px = (cal != null && cal.pixelWidth > 0) ? cal.pixelWidth : 1.0;
         ls.py = (cal != null && cal.pixelHeight > 0) ? cal.pixelHeight : 1.0;
         return ls;
+    }
+
+    private static int instanceNumber(String meta) {
+        String s = DicomProcessor.getTag(meta, "0020,0013");
+        if (s == null || s.trim().isEmpty()) return Integer.MAX_VALUE;
+        try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return Integer.MAX_VALUE; }
     }
 
     /** Extrai um substack pegando uma fatia a cada 2, a partir de startIndex (1-based). */
@@ -205,12 +217,12 @@ public class MrAcrAnalyser {
             }
         }
         cxx /= n; cyy /= n; cxy /= n;
-        // Ângulo do eixo principal (orientação), em graus.
-        double theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
-        double deg = Math.toDegrees(theta);
-        // Normaliza para [-45, 45]: queremos corrigir só pequenas rotações.
-        while (deg > 45) deg -= 90;
-        while (deg < -45) deg += 90;
+        // O phantom ACR de RM é cilíndrico (seção circular): os momentos de 2ª
+        // ordem da máscara do disco são quase isotrópicos e dão um ângulo de
+        // orientação instável/sem sentido. Por isso NÃO estimamos rotação a
+        // partir do disco. A rotação do phantom é tratada localmente em cada
+        // teste (barras/rampas acompanham pequenas inclinações). Mantém 0 aqui.
+        double deg = 0.0;
 
         g.ok = true;
         g.bxPx = minx; g.byPx = miny; g.wPx = maxx - minx; g.hPx = maxy - miny;
@@ -231,82 +243,115 @@ public class MrAcrAnalyser {
      */
     private static void measureSliceThickness(Loaded ls, PhantomGeom g, MrResult r) {
         ImageProcessor ip = ls.stack.getProcessor(1);
-        double py = ls.py, px = ls.px;
+        double px = ls.px;
 
-        // Região das rampas: faixa central horizontal do phantom. Procura as duas
-        // linhas de maior intensidade média (as rampas) pela projeção vertical.
-        int x0 = (int) Math.round(g.bxPx + 0.08 * g.wPx);
-        int x1 = (int) Math.round(g.bxPx + 0.92 * g.wPx);
-        int bandTop = (int) Math.round(g.cyPx - 0.30 * g.hPx);
-        int bandBot = (int) Math.round(g.cyPx + 0.30 * g.hPx);
-        x0 = Math.max(0, x0); x1 = Math.min(ip.getWidth() - 1, x1);
-        bandTop = Math.max(0, bandTop); bandBot = Math.min(ip.getHeight() - 1, bandBot);
+        // As duas rampas de espessura ficam dentro do "slot" escuro horizontal
+        // próximo ao centro do phantom (banda longa e escura). Detecta esse slot
+        // e mede a FWHM de cada rampa contra o piso (fundo) do slot.
+        int[] slot = findDarkSlot(ip, g);     // {xa, xb, yTop, yBot}
+        if (slot == null) { r.message = "Slot de espessura não localizado."; return; }
+        int xa = slot[0], xb = slot[1], yTop = slot[2], yBot = slot[3];
+        int yMid = (yTop + yBot) / 2;
 
-        // Projeção horizontal (média por linha) na faixa central.
-        int rows = bandBot - bandTop + 1;
-        double[] rowMean = new double[rows];
-        for (int yy = 0; yy < rows; yy++) {
-            double s = 0; int c = 0;
-            for (int x = x0; x <= x1; x++) { s += ip.getf(x, bandTop + yy); c++; }
-            rowMean[yy] = c > 0 ? s / c : 0;
-        }
-        // As rampas aparecem como dois picos de linha separados verticalmente.
-        int[] peaks = twoSeparatedPeaks(rowMean, (int) Math.round(0.08 * g.hPx));
-        int ySup = bandTop + peaks[0];
-        int yInf = bandTop + peaks[1];
+        // Recorta margens laterais (bordas do slot encostam no corpo do phantom).
+        int inset = Math.max(2, (int) Math.round(3.0 / px));
+        int sxa = xa + inset, sxb = xb - inset;
 
-        // Altura de amostragem de cada rampa (adaptativa): ~1/14 da altura, mín 3 px.
-        int halfBand = Math.max(2, (int) Math.round(0.035 * g.hPx));
+        double[] profSup = bandColumnProfile(ip, sxa, sxb, yTop + 1, Math.max(2, yMid - yTop - 1));
+        double[] profInf = bandColumnProfile(ip, sxa, sxb, yMid + 1, Math.max(2, yBot - yMid - 1));
 
-        double[] profSup = horizontalProfile(ip, x0, x1, ySup, halfBand);
-        double[] profInf = horizontalProfile(ip, x0, x1, yInf, halfBand);
-
-        double hmSup = maxOf(profSup) / 2.0;
-        double hmInf = maxOf(profInf) / 2.0;
         r.maxSup = maxOf(profSup);
         r.maxInf = maxOf(profInf);
-        r.fwhmSupMm = fwhmSubpixel(profSup, hmSup) * px;
-        r.fwhmInfMm = fwhmSubpixel(profInf, hmInf) * px;
+        // Meia-altura relativa ao piso do slot (contraste baixo): floor + (max-floor)/2.
+        r.fwhmSupMm = fwhmAboveFloor(profSup) * px;
+        r.fwhmInfMm = fwhmAboveFloor(profInf) * px;
 
-        // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf) * fator
-        // de geometria das rampas (tan do ângulo das rampas = 1/10 no ACR -> 0.2).
+        // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf).
         if (!Double.isNaN(r.fwhmSupMm) && !Double.isNaN(r.fwhmInfMm)
                 && (r.fwhmSupMm + r.fwhmInfMm) > 0) {
             r.sliceThicknessMm = 0.2 * (r.fwhmSupMm * r.fwhmInfMm) / (r.fwhmSupMm + r.fwhmInfMm);
         }
 
-        // ROIs para o ROI Manager (depuração/visualização).
-        r.rois.add(new MrRoi(new Roi(x0, ySup - halfBand, x1 - x0, 2 * halfBand),
+        r.rois.add(new MrRoi(new Roi(sxa, yTop + 1, sxb - sxa, Math.max(2, yMid - yTop - 1)),
                 "Espessura | Rampa superior", 1, "Espessura"));
-        r.rois.add(new MrRoi(new Roi(x0, yInf - halfBand, x1 - x0, 2 * halfBand),
+        r.rois.add(new MrRoi(new Roi(sxa, yMid + 1, sxb - sxa, Math.max(2, yBot - yMid - 1)),
                 "Espessura | Rampa inferior", 1, "Espessura"));
     }
 
-    /** Perfil horizontal médio entre yc-halfBand e yc+halfBand. */
-    private static double[] horizontalProfile(ImageProcessor ip, int x0, int x1, int yc, int halfBand) {
-        int len = x1 - x0 + 1;
+    /**
+     * Localiza o slot escuro horizontal (onde ficam as rampas de espessura).
+     * Para cada linha dentro do corpo do phantom, conta pixels abaixo do limiar
+     * de Otsu na largura central; o slot é a banda contígua de linhas com muitos
+     * pixels escuros mais próxima do centro vertical do phantom. Retorna
+     * {xa, xb, yTop, yBot} ou null.
+     */
+    private static int[] findDarkSlot(ImageProcessor ip, PhantomGeom g) {
+        int thr = otsuThreshold(ip);
+        int xa = (int) Math.round(g.bxPx + 0.10 * g.wPx);
+        int xb = (int) Math.round(g.bxPx + 0.90 * g.wPx);
+        int ya = (int) Math.round(g.byPx + 0.20 * g.hPx);
+        int yb = (int) Math.round(g.byPx + 0.80 * g.hPx);
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
+        int width = xb - xa + 1;
+
+        boolean[] darkRow = new boolean[yb - ya + 1];
+        for (int y = ya; y <= yb; y++) {
+            int dark = 0;
+            for (int x = xa; x <= xb; x++) if (ip.getf(x, y) < thr) dark++;
+            darkRow[y - ya] = dark > 0.5 * width;   // maioria da linha escura
+        }
+        // Banda contígua de linhas escuras mais próxima do centro vertical.
+        int cyRel = (int) Math.round(g.cyPx - ya);
+        int best0 = -1, best1 = -1, bestDist = Integer.MAX_VALUE;
+        int i = 0;
+        while (i < darkRow.length) {
+            if (!darkRow[i]) { i++; continue; }
+            int j = i;
+            while (j + 1 < darkRow.length && darkRow[j + 1]) j++;
+            int mid = (i + j) / 2;
+            int dist = Math.abs(mid - cyRel);
+            if ((j - i) >= 2 && dist < bestDist) { bestDist = dist; best0 = i; best1 = j; }
+            i = j + 1;
+        }
+        if (best0 < 0) return null;
+        return new int[]{xa, xb, ya + best0, ya + best1};
+    }
+
+    /**
+     * FWHM (em amostras) de um perfil de baixo contraste: meia-altura definida
+     * como floor + (max - floor)/2, onde floor é a mediana dos 20% menores
+     * valores (piso do slot). Retorna NaN se não bracketar.
+     */
+    private static double fwhmAboveFloor(double[] prof) {
+        if (prof == null || prof.length < 4) return Double.NaN;
+        double[] sorted = prof.clone();
+        java.util.Arrays.sort(sorted);
+        int k = Math.max(1, sorted.length / 5);
+        double floor = 0; for (int i = 0; i < k; i++) floor += sorted[i];
+        floor /= k;
+        double max = sorted[sorted.length - 1];
+        if (max - floor < 1e-6) return Double.NaN;
+        double half = floor + (max - floor) / 2.0;
+        return fwhmSubpixel(prof, half);
+    }
+
+    /**
+     * Perfil horizontal igual ao getProfile() de um retângulo no ImageJ: para
+     * cada coluna x em [xa,xb], a média das linhas y em [yTop, yTop+height).
+     */
+    private static double[] bandColumnProfile(ImageProcessor ip, int xa, int xb, int yTop, int height) {
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        yTop = Math.max(0, yTop);
+        int yBot = Math.min(ip.getHeight() - 1, yTop + height - 1);
+        int len = xb - xa + 1;
         double[] prof = new double[len];
-        int yTop = Math.max(0, yc - halfBand), yBot = Math.min(ip.getHeight() - 1, yc + halfBand);
         for (int i = 0; i < len; i++) {
             double s = 0; int c = 0;
-            for (int y = yTop; y <= yBot; y++) { s += ip.getf(x0 + i, y); c++; }
+            for (int y = yTop; y <= yBot; y++) { s += ip.getf(xa + i, y); c++; }
             prof[i] = c > 0 ? s / c : 0;
         }
         return prof;
-    }
-
-    /** Encontra dois picos de linha separados por pelo menos minSep amostras. */
-    private static int[] twoSeparatedPeaks(double[] v, int minSep) {
-        int p1 = 0; double m1 = -1;
-        for (int i = 0; i < v.length; i++) if (v[i] > m1) { m1 = v[i]; p1 = i; }
-        int p2 = -1; double m2 = -1;
-        for (int i = 0; i < v.length; i++) {
-            if (Math.abs(i - p1) < minSep) continue;
-            if (v[i] > m2) { m2 = v[i]; p2 = i; }
-        }
-        if (p2 < 0) p2 = p1;
-        int sup = Math.min(p1, p2), inf = Math.max(p1, p2);
-        return new int[]{sup, inf};
     }
 
     private static double maxOf(double[] v) {

@@ -1,0 +1,5 @@
+# Imagens DICOM de teste não devem entrar no repositório (muito grandes).
+# Ex.: séries soltas na raiz (I10, I20, ...) e pastas de dados de teste.
+/I[0-9]*
+/testdata/
+*.dcm
