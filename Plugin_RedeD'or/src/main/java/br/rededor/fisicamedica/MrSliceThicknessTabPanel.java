@@ -1,12 +1,10 @@
 package br.rededor.fisicamedica;
 
 import java.awt.BorderLayout;
-import java.awt.Font;
 import java.util.List;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 /**
@@ -34,7 +32,7 @@ public class MrSliceThicknessTabPanel implements MrResults.Listener {
         box = new JPanel();
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
         box.setBackground(UiKit.BG);
-        box.add(muted("Aguardando análise da série de RM."));
+        box.add(MrUi.muted("Aguardando análise da série de RM."));
         section.add(box, BorderLayout.CENTER);
         root.add(section, BorderLayout.CENTER);
         return root;
@@ -45,17 +43,19 @@ public class MrSliceThicknessTabPanel implements MrResults.Listener {
         box.removeAll();
         List<MrAcrAnalyser.MrResult> res = MrResults.results();
         if (res == null || res.isEmpty()) {
-            box.add(muted("Análise não disponível."));
+            box.add(MrUi.muted("Análise não disponível."));
         } else {
             for (MrAcrAnalyser.MrResult r : res) {
                 String head = r.label.isEmpty() ? "Série" : r.label;
-                if (!r.found) { box.add(line("<b>" + head + ":</b> " + r.message)); continue; }
-                box.add(line("<b>" + head + "</b>"));
-                box.add(line("&nbsp;&nbsp;Pico rampa superior: " + fmt(r.maxSup, "")));
-                box.add(line("&nbsp;&nbsp;FWHM rampa superior: " + fmt(r.fwhmSupMm, "mm")));
-                box.add(line("&nbsp;&nbsp;Pico rampa inferior: " + fmt(r.maxInf, "")));
-                box.add(line("&nbsp;&nbsp;FWHM rampa inferior: " + fmt(r.fwhmInfMm, "mm")));
-                box.add(line("&nbsp;&nbsp;<b>Espessura de corte: " + fmt(r.sliceThicknessMm, "mm") + "</b>"));
+                if (!r.found) { box.add(MrUi.line("<b>" + head + ":</b> " + r.message)); continue; }
+                box.add(MrUi.line("<b>" + head + "</b>"));
+                box.add(MrUi.line("&nbsp;&nbsp;FWHM rampa superior: " + MrUi.mm(r.fwhmSupMm)));
+                box.add(MrUi.line("&nbsp;&nbsp;FWHM rampa inferior: " + MrUi.mm(r.fwhmInfMm)));
+                AcrTolerances.Status st = AcrTolerances.evalMrSliceThickness(
+                        r.sliceThicknessMm, r.sliceThicknessNominalMm);
+                box.add(MrUi.line("&nbsp;&nbsp;<b>Espessura de corte: " + MrUi.mm(r.sliceThicknessMm) + "</b>"
+                        + " (nominal " + MrUi.mm(r.sliceThicknessNominalMm) + ", tol. ±15%)"
+                        + MrUi.statusHtml(st)));
                 box.add(javax.swing.Box.createVerticalStrut(6));
             }
         }
@@ -63,22 +63,4 @@ public class MrSliceThicknessTabPanel implements MrResults.Listener {
         box.repaint();
     }
 
-    private static JLabel line(String html) {
-        JLabel l = new JLabel("<html>" + html + "</html>");
-        l.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        l.setForeground(UiKit.TEXT);
-        l.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
-        return l;
-    }
-
-    private static JLabel muted(String text) {
-        JLabel l = UiKit.muted(text);
-        l.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
-        return l;
-    }
-
-    private static String fmt(double v, String unit) {
-        if (Double.isNaN(v)) return "N/A";
-        return String.format(java.util.Locale.US, "%.3f %s", v, unit).trim();
-    }
 }

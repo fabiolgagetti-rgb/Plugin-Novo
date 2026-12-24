@@ -14,6 +14,9 @@ public class MrTopPanel {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("CQ ACR RM", MrAcrPanel.create());
         tabs.addTab("Espessura de corte", MrSliceThicknessTabPanel.create());
+        tabs.addTab("Posição de corte", MrPositionTabPanel.create());
+        tabs.addTab("Exatidão geométrica", MrGeometryTabPanel.create());
+        tabs.addTab("Uniformidade e ghosting", MrUniformityTabPanel.create());
 
         JPanel root = new JPanel(new java.awt.BorderLayout());
         root.add(tabs, java.awt.BorderLayout.CENTER);

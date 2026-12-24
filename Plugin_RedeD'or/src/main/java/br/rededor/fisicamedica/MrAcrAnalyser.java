@@ -61,6 +61,21 @@ public class MrAcrAnalyser {
         public double maxSup = Double.NaN;
         public double maxInf = Double.NaN;
         public double sliceThicknessMm = Double.NaN;  // método ACR
+        public double sliceThicknessNominalMm = Double.NaN;  // DICOM 0018,0050
+
+        // Posição de corte (diferença L-R das barras), fatias 1 e 11
+        public double posDiff1Mm = Double.NaN;
+        public double posDiff11Mm = Double.NaN;
+
+        // Exatidão geométrica (fatia 5): duas diagonais do quadrado
+        public double geomDiag1Mm = Double.NaN;  // sup-esq a inf-dir
+        public double geomDiag2Mm = Double.NaN;  // inf-esq a sup-dir
+
+        // Uniformidade / ghosting (fatia 7)
+        public double meanLarge = Double.NaN, sdLarge = Double.NaN, snr = Double.NaN;
+        public double maxRoiVal = Double.NaN, minRoiVal = Double.NaN, piu = Double.NaN;
+        public double bgTop = Double.NaN, bgBot = Double.NaN, bgLeft = Double.NaN, bgRight = Double.NaN;
+        public double psg = Double.NaN;  // ghosting (%)
 
         public double rotationDeg = Double.NaN;        // rotação aplicada à cópia
         public List<MrRoi> rois = new ArrayList<>();
@@ -80,7 +95,13 @@ public class MrAcrAnalyser {
         Loaded ls = new Loaded();
         ImageStack stack = new ImageStack();
         Calibration cal = null;
-        for (File f : sd.getFiles()) {
+        // Garante a ordem anatômica (Instance Number), não a ordem alfabética
+        // dos nomes de arquivo (I10, I100, I110, I20...). Reproduz o que a árvore
+        // de séries faz ao montar o stack.
+        List<File> files = new ArrayList<>(sd.getFiles());
+        files.sort((a, b) -> Integer.compare(
+                instanceNumber(sd.getMetadata(a)), instanceNumber(sd.getMetadata(b))));
+        for (File f : files) {
             ImagePlus imp = new ImagePlus(f.getAbsolutePath());
             if (imp.getWidth() == 0) continue;
             if (cal == null) cal = imp.getCalibration();
@@ -91,6 +112,20 @@ public class MrAcrAnalyser {
         ls.px = (cal != null && cal.pixelWidth > 0) ? cal.pixelWidth : 1.0;
         ls.py = (cal != null && cal.pixelHeight > 0) ? cal.pixelHeight : 1.0;
         return ls;
+    }
+
+    private static double readNominalThickness(SeriesData sd) {
+        try {
+            String s = DicomProcessor.getTag(sd.getMetadata(sd.getFiles().get(0)), "0018,0050");
+            if (s != null && !s.trim().isEmpty()) return Double.parseDouble(s.trim());
+        } catch (Exception ignore) {}
+        return Double.NaN;
+    }
+
+    private static int instanceNumber(String meta) {
+        String s = DicomProcessor.getTag(meta, "0020,0013");
+        if (s == null || s.trim().isEmpty()) return Integer.MAX_VALUE;
+        try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return Integer.MAX_VALUE; }
     }
 
     /** Extrai um substack pegando uma fatia a cada 2, a partir de startIndex (1-based). */
@@ -121,12 +156,14 @@ public class MrAcrAnalyser {
         if (full.stack.getSize() == 0) {
             MrResult r = new MrResult(); r.message = "Não foi possível carregar a série."; out.add(r); return out;
         }
+        double nominalThk = readNominalThickness(sd);
         if (full.stack.getSize() == 22) {
             out.add(analyzeSet(everyOther(full, 1), "TE curto"));
             out.add(analyzeSet(everyOther(full, 2), "TE longo"));
         } else {
             out.add(analyzeSet(full, ""));
         }
+        for (MrResult r : out) r.sliceThicknessNominalMm = nominalThk;
         return out;
     }
 
@@ -152,6 +189,18 @@ public class MrAcrAnalyser {
         }
 
         measureSliceThickness(ls, g, r);
+
+        // Posição de corte: fatia 1 sempre; fatia 11 quando houver 11 fatias.
+        r.posDiff1Mm = measurePositionDiff(ls, g, 1);
+        if (r.numSlices == 11) {
+            PhantomGeom g11 = detectPhantom(ls, 11);
+            if (g11.ok) r.posDiff11Mm = measurePositionDiff(ls, g11, 11);
+        }
+        // Exatidão geométrica: fatia 5 (se existir).
+        if (r.numSlices >= 5) measureGeometry(ls, r, 5);
+        // Uniformidade / ghosting: fatia 7 (se existir).
+        if (r.numSlices >= 7) measureUniformity(ls, r, 7);
+
         r.found = true;
         return r;
     }
@@ -205,12 +254,12 @@ public class MrAcrAnalyser {
             }
         }
         cxx /= n; cyy /= n; cxy /= n;
-        // Ângulo do eixo principal (orientação), em graus.
-        double theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
-        double deg = Math.toDegrees(theta);
-        // Normaliza para [-45, 45]: queremos corrigir só pequenas rotações.
-        while (deg > 45) deg -= 90;
-        while (deg < -45) deg += 90;
+        // O phantom ACR de RM é cilíndrico (seção circular): os momentos de 2ª
+        // ordem da máscara do disco são quase isotrópicos e dão um ângulo de
+        // orientação instável/sem sentido. Por isso NÃO estimamos rotação a
+        // partir do disco. A rotação do phantom é tratada localmente em cada
+        // teste (barras/rampas acompanham pequenas inclinações). Mantém 0 aqui.
+        double deg = 0.0;
 
         g.ok = true;
         g.bxPx = minx; g.byPx = miny; g.wPx = maxx - minx; g.hPx = maxy - miny;
@@ -231,82 +280,430 @@ public class MrAcrAnalyser {
      */
     private static void measureSliceThickness(Loaded ls, PhantomGeom g, MrResult r) {
         ImageProcessor ip = ls.stack.getProcessor(1);
-        double py = ls.py, px = ls.px;
+        double px = ls.px;
 
-        // Região das rampas: faixa central horizontal do phantom. Procura as duas
-        // linhas de maior intensidade média (as rampas) pela projeção vertical.
-        int x0 = (int) Math.round(g.bxPx + 0.08 * g.wPx);
-        int x1 = (int) Math.round(g.bxPx + 0.92 * g.wPx);
-        int bandTop = (int) Math.round(g.cyPx - 0.30 * g.hPx);
-        int bandBot = (int) Math.round(g.cyPx + 0.30 * g.hPx);
-        x0 = Math.max(0, x0); x1 = Math.min(ip.getWidth() - 1, x1);
-        bandTop = Math.max(0, bandTop); bandBot = Math.min(ip.getHeight() - 1, bandBot);
+        // As duas rampas de espessura ficam dentro do "slot" escuro horizontal
+        // próximo ao centro do phantom (banda longa e escura). Detecta esse slot
+        // e mede a FWHM de cada rampa contra o piso (fundo) do slot.
+        int[] slot = findDarkSlot(ip, g);     // {xa, xb, yTop, yBot}
+        if (slot == null) { r.message = "Slot de espessura não localizado."; return; }
+        int xa = slot[0], xb = slot[1], yTop = slot[2], yBot = slot[3];
+        int yMid = (yTop + yBot) / 2;
 
-        // Projeção horizontal (média por linha) na faixa central.
-        int rows = bandBot - bandTop + 1;
-        double[] rowMean = new double[rows];
-        for (int yy = 0; yy < rows; yy++) {
-            double s = 0; int c = 0;
-            for (int x = x0; x <= x1; x++) { s += ip.getf(x, bandTop + yy); c++; }
-            rowMean[yy] = c > 0 ? s / c : 0;
-        }
-        // As rampas aparecem como dois picos de linha separados verticalmente.
-        int[] peaks = twoSeparatedPeaks(rowMean, (int) Math.round(0.08 * g.hPx));
-        int ySup = bandTop + peaks[0];
-        int yInf = bandTop + peaks[1];
+        // Recorta margens laterais (bordas do slot encostam no corpo do phantom).
+        int inset = Math.max(2, (int) Math.round(3.0 / px));
+        int sxa = xa + inset, sxb = xb - inset;
 
-        // Altura de amostragem de cada rampa (adaptativa): ~1/14 da altura, mín 3 px.
-        int halfBand = Math.max(2, (int) Math.round(0.035 * g.hPx));
+        double[] profSup = bandColumnProfile(ip, sxa, sxb, yTop + 1, Math.max(2, yMid - yTop - 1));
+        double[] profInf = bandColumnProfile(ip, sxa, sxb, yMid + 1, Math.max(2, yBot - yMid - 1));
 
-        double[] profSup = horizontalProfile(ip, x0, x1, ySup, halfBand);
-        double[] profInf = horizontalProfile(ip, x0, x1, yInf, halfBand);
-
-        double hmSup = maxOf(profSup) / 2.0;
-        double hmInf = maxOf(profInf) / 2.0;
         r.maxSup = maxOf(profSup);
         r.maxInf = maxOf(profInf);
-        r.fwhmSupMm = fwhmSubpixel(profSup, hmSup) * px;
-        r.fwhmInfMm = fwhmSubpixel(profInf, hmInf) * px;
+        // Meia-altura relativa ao piso do slot (contraste baixo): floor + (max-floor)/2.
+        r.fwhmSupMm = fwhmAboveFloor(profSup) * px;
+        r.fwhmInfMm = fwhmAboveFloor(profInf) * px;
 
-        // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf) * fator
-        // de geometria das rampas (tan do ângulo das rampas = 1/10 no ACR -> 0.2).
+        // Espessura de corte ACR: 0.2 * (fwhmSup*fwhmInf)/(fwhmSup+fwhmInf).
         if (!Double.isNaN(r.fwhmSupMm) && !Double.isNaN(r.fwhmInfMm)
                 && (r.fwhmSupMm + r.fwhmInfMm) > 0) {
             r.sliceThicknessMm = 0.2 * (r.fwhmSupMm * r.fwhmInfMm) / (r.fwhmSupMm + r.fwhmInfMm);
         }
 
-        // ROIs para o ROI Manager (depuração/visualização).
-        r.rois.add(new MrRoi(new Roi(x0, ySup - halfBand, x1 - x0, 2 * halfBand),
+        r.rois.add(new MrRoi(new Roi(sxa, yTop + 1, sxb - sxa, Math.max(2, yMid - yTop - 1)),
                 "Espessura | Rampa superior", 1, "Espessura"));
-        r.rois.add(new MrRoi(new Roi(x0, yInf - halfBand, x1 - x0, 2 * halfBand),
+        r.rois.add(new MrRoi(new Roi(sxa, yMid + 1, sxb - sxa, Math.max(2, yBot - yMid - 1)),
                 "Espessura | Rampa inferior", 1, "Espessura"));
     }
 
-    /** Perfil horizontal médio entre yc-halfBand e yc+halfBand. */
-    private static double[] horizontalProfile(ImageProcessor ip, int x0, int x1, int yc, int halfBand) {
-        int len = x1 - x0 + 1;
+    // ------------------------------------------------------------------
+    // Posição de corte (fatias 1 e 11): diferença de comprimento das barras
+    // ------------------------------------------------------------------
+
+    /**
+     * Mede a diferença de comprimento (L-R, em mm) das duas barras de posição de
+     * corte, na fatia dada. Referência: o centro do slot escuro de espessura.
+     * Dois perfis verticais em centerX ± 2.5mm, na faixa 50..80mm acima do
+     * centro, e o comprimento de cada barra é o cruzamento subpixel da
+     * meia-altura (borda inferior da barra brilhante contra o slot escuro).
+     *
+     * Cada fatia é analisada de forma independente (geometria local), como pede
+     * a especificação: a barra da fatia 11 não usa coordenadas da fatia 1.
+     */
+    private static double measurePositionDiff(Loaded ls, PhantomGeom g, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        double px = ls.px, py = ls.py;
+
+        // Localiza o SEPTO escuro vertical no topo do phantom (gap entre as duas
+        // barras). É uma referência local e independente em cada fatia (atende
+        // ao requisito de não usar coordenadas da fatia 1 na fatia 11).
+        int thr = otsuThreshold(ip);
+        int yA = (int) Math.round(g.byPx + 0.02 * g.hPx);
+        int yB = (int) Math.round(g.byPx + 0.24 * g.hPx);
+        yA = Math.max(0, yA); yB = Math.min(ip.getHeight() - 1, yB);
+        int xA = (int) Math.round(g.cxPx - 0.15 * g.wPx);
+        int xB = (int) Math.round(g.cxPx + 0.15 * g.wPx);
+        xA = Math.max(0, xA); xB = Math.min(ip.getWidth() - 1, xB);
+
+        // Coluna de maior "run" escuro = centro do septo.
+        int bestX = -1, bestDark = -1;
+        for (int x = xA; x <= xB; x++) {
+            int d = 0;
+            for (int y = yA; y <= yB; y++) if (ip.getf(x, y) < thr) d++;
+            if (d > bestDark) { bestDark = d; bestX = x; }
+        }
+        if (bestX < 0 || bestDark < (yB - yA) * 0.3) return Double.NaN;
+
+        // Largura do septo (colunas contíguas com run escuro comparável) -> centro.
+        int xLs = bestX, xRs = bestX;
+        int minRun = (int) Math.round(bestDark * 0.6);
+        while (xLs > xA && darkRun(ip, xLs - 1, yA, yB, thr) >= minRun) xLs--;
+        while (xRs < xB && darkRun(ip, xRs + 1, yA, yB, thr) >= minRun) xRs++;
+        double centerX = (xLs + xRs) / 2.0;
+
+        // As barras de sinal ficam logo abaixo do septo; mede a borda inferior
+        // (cruzamento de meia-altura) de cada barra em centerX ± 2.5mm.
+        int yTop = yA;
+        int yBot = yB + (int) Math.round(10.0 / py);  // estende um pouco abaixo
+        yBot = Math.min(ip.getHeight() - 1, yBot);
+        int bandW = Math.max(2, (int) Math.round(5.0 / px));
+        int xL = (int) Math.round(centerX - 2.5 / px);
+        int xR = (int) Math.round(centerX + 2.5 / px);
+
+        double lenL = verticalEdge(ip, xL, yTop, yBot, bandW) * py;
+        double lenR = verticalEdge(ip, xR, yTop, yBot, bandW) * py;
+        if (Double.isNaN(lenL) || Double.isNaN(lenR)) return Double.NaN;
+        return lenL - lenR;
+    }
+
+    private static int darkRun(ImageProcessor ip, int x, int yA, int yB, int thr) {
+        int d = 0;
+        for (int y = yA; y <= yB; y++) if (ip.getf(x, y) < thr) d++;
+        return d;
+    }
+
+    /**
+     * Posição subpixel (em amostras a partir de yTop) do cruzamento da
+     * meia-altura num perfil vertical médio de largura bandW centrado em xc.
+     */
+    private static double verticalEdge(ImageProcessor ip, int xc, int yTop, int yBot, int bandW) {
+        int len = yBot - yTop + 1;
+        if (len < 3) return Double.NaN;
         double[] prof = new double[len];
-        int yTop = Math.max(0, yc - halfBand), yBot = Math.min(ip.getHeight() - 1, yc + halfBand);
+        double mn = Double.MAX_VALUE, mx = -Double.MAX_VALUE;
+        int x0 = Math.max(0, xc - bandW / 2), x1 = Math.min(ip.getWidth() - 1, xc + bandW / 2);
         for (int i = 0; i < len; i++) {
             double s = 0; int c = 0;
-            for (int y = yTop; y <= yBot; y++) { s += ip.getf(x0 + i, y); c++; }
+            for (int x = x0; x <= x1; x++) { s += ip.getf(x, yTop + i); c++; }
+            prof[i] = s / c;
+            if (prof[i] < mn) mn = prof[i];
+            if (prof[i] > mx) mx = prof[i];
+        }
+        if (mx - mn < 1e-6) return Double.NaN;
+        double half = (mn + mx) / 2.0;
+        // Primeiro cruzamento (subindo) de baixo-contraste -> borda da barra.
+        for (int i = 0; i < len - 1; i++) {
+            if ((prof[i] <= half && prof[i + 1] >= half) || (prof[i] >= half && prof[i + 1] <= half)) {
+                return i + Math.abs(half - prof[i]) / Math.abs(prof[i + 1] - prof[i]);
+            }
+        }
+        return Double.NaN;
+    }
+
+    // ------------------------------------------------------------------
+    // Exatidão geométrica (fatia 5): diagonais do quadrado
+    // ------------------------------------------------------------------
+
+    /**
+     * Exatidão geométrica (fatia 5): mede o DIÂMETRO DO PHANTOM ao longo das duas
+     * diagonais a 45° que passam pelo centro, borda a borda (cruzamento subpixel
+     * da meia-altura do phantom contra o fundo). A referência de validação é o
+     * diâmetro nominal do phantom ({@link AcrTolerances#MR_PHANTOM_DIAMETER_MM}).
+     */
+    private static void measureGeometry(Loaded ls, MrResult r, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        int w = ip.getWidth(), hh = ip.getHeight();
+        int thr = otsuThreshold(ip);
+        double px = ls.px, py = ls.py;
+
+        // Máscara do phantom PREENCHIDA: o phantom é tudo que está dentro da borda
+        // externa, incluindo o quadrado escuro central (que é "buraco"). Marca o
+        // fundo externo por flood-fill a partir das bordas da imagem; o resto é
+        // phantom. Assim o centroide e os diâmetros não são afetados pelo quadrado.
+        // Centroide do phantom pela máscara preenchida (ignora o quadrado).
+        boolean[] bg = floodBackground(ip, thr);
+        double sx = 0, sy = 0; long n = 0;
+        for (int y = 0; y < hh; y++)
+            for (int x = 0; x < w; x++)
+                if (!bg[y * w + x]) { sx += x; sy += y; n++; }
+        // Se o flood vazou para dentro (poucos pixels de phantom), usa o
+        // centroide do objeto claro como fallback.
+        double cx, cy;
+        if (n >= w * (long) hh / 20) { cx = sx / n; cy = sy / n; }
+        else {
+            PhantomGeom g = detectPhantom(ls, slice);
+            if (!g.ok) return;
+            cx = g.cxPx; cy = g.cyPx;
+        }
+
+        // Diâmetro = distância entre as bordas EXTERNAS do phantom ao longo de
+        // cada diagonal. Varre de fora (borda da imagem) para dentro, achando o
+        // primeiro cruzamento da borda externa (meia-altura), imune ao quadrado.
+        double center = ip.getInterpolatedValue(cx, cy);
+        // Nível de meia-altura entre fundo externo e sinal do rim do phantom.
+        double rimLevel = (thr + Math.max(center, thr + 1)) / 2.0;
+        double[] d1 = outerDiameter(ip, cx, cy, 1, 1, rimLevel, px, py);   // 45°
+        double[] d2 = outerDiameter(ip, cx, cy, 1, -1, rimLevel, px, py);  // 135°
+        if (d1 != null) {
+            r.geomDiag1Mm = d1[0];
+            r.rois.add(new MrRoi(new Line(d1[1], d1[2], d1[3], d1[4]), "Geometria | Diâmetro 45°", slice, "Geometria"));
+        }
+        if (d2 != null) {
+            r.geomDiag2Mm = d2[0];
+            r.rois.add(new MrRoi(new Line(d2[1], d2[2], d2[3], d2[4]), "Geometria | Diâmetro 135°", slice, "Geometria"));
+        }
+    }
+
+    /**
+     * Marca o fundo EXTERNO (fora do phantom) por varredura a partir das bordas:
+     * um pixel é fundo se está abaixo do limiar E conectado à borda da imagem.
+     * Pixels escuros internos (quadrado) NÃO são fundo. Flood-fill iterativo.
+     */
+    private static boolean[] floodBackground(ImageProcessor ip, int thr) {
+        int w = ip.getWidth(), h = ip.getHeight();
+        boolean[] bg = new boolean[w * h];
+        java.util.ArrayDeque<int[]> stack = new java.util.ArrayDeque<>();
+        for (int x = 0; x < w; x++) { seed(ip, bg, stack, x, 0, thr); seed(ip, bg, stack, x, h - 1, thr); }
+        for (int y = 0; y < h; y++) { seed(ip, bg, stack, 0, y, thr); seed(ip, bg, stack, w - 1, y, thr); }
+        while (!stack.isEmpty()) {
+            int[] p = stack.pop();
+            int x = p[0], y = p[1];
+            if (x > 0) seed(ip, bg, stack, x - 1, y, thr);
+            if (x < w - 1) seed(ip, bg, stack, x + 1, y, thr);
+            if (y > 0) seed(ip, bg, stack, x, y - 1, thr);
+            if (y < h - 1) seed(ip, bg, stack, x, y + 1, thr);
+        }
+        return bg;
+    }
+
+    private static void seed(ImageProcessor ip, boolean[] bg, java.util.ArrayDeque<int[]> stack,
+                             int x, int y, int thr) {
+        int w = ip.getWidth();
+        if (bg[y * w + x]) return;
+        if (ip.getf(x, y) >= thr) return;   // pixel claro: é phantom, não fundo
+        bg[y * w + x] = true;
+        stack.push(new int[]{x, y});
+    }
+
+    /**
+     * Diâmetro externo (mm) do phantom ao longo de (dirX,dirY) pelo centroide.
+     * Para cada sentido, varre da BORDA DA IMAGEM para o centro e pega o primeiro
+     * cruzamento (subindo) do nível de rim — a borda externa do phantom. Imune
+     * ao quadrado escuro interno. Retorna {distMm, x0, y0, x1, y1}.
+     */
+    private static double[] outerDiameter(ImageProcessor ip, double cx, double cy,
+                                          int dirX, int dirY, double rimLevel, double px, double py) {
+        double norm = Math.sqrt(dirX * dirX + dirY * dirY);
+        double ux = dirX / norm, uy = dirY / norm;
+        double[] pos = outerEdge(ip, cx, cy, ux, uy, rimLevel);
+        double[] neg = outerEdge(ip, cx, cy, -ux, -uy, rimLevel);
+        if (pos == null || neg == null) return null;
+        double dx = (pos[0] - neg[0]) * px, dy = (pos[1] - neg[1]) * py;
+        return new double[]{Math.hypot(dx, dy), neg[0], neg[1], pos[0], pos[1]};
+    }
+
+    /**
+     * A partir de (cx,cy), caminha na direção (ux,uy) até o limite da imagem;
+     * depois volta de fora para dentro e devolve o primeiro cruzamento subpixel
+     * em que o sinal passa de fundo (&lt; rimLevel) para phantom (&ge; rimLevel):
+     * a borda externa do phantom naquele sentido.
+     */
+    private static double[] outerEdge(ImageProcessor ip, double cx, double cy,
+                                      double ux, double uy, double rimLevel) {
+        int w = ip.getWidth(), h = ip.getHeight();
+        // Distância máxima dentro da imagem nessa direção.
+        double tMax = 0;
+        double maxR = Math.hypot(w, h);
+        for (double t = 0; t < maxR; t += 1.0) {
+            double x = cx + ux * t, y = cy + uy * t;
+            if (x < 0 || y < 0 || x >= w || y >= h) break;
+            tMax = t;
+        }
+        // Varre de fora (tMax) para dentro procurando fundo->phantom.
+        double prev = ip.getInterpolatedValue(cx + ux * tMax, cy + uy * tMax);
+        for (double t = tMax - 1; t >= 0; t -= 1.0) {
+            double v = ip.getInterpolatedValue(cx + ux * t, cy + uy * t);
+            if (prev < rimLevel && v >= rimLevel) {
+                double frac = (rimLevel - prev) / (v - prev);  // entre t+1 (prev) e t (v)
+                double tt = (t + 1) - frac;
+                return new double[]{cx + ux * tt, cy + uy * tt};
+            }
+            prev = v;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // Uniformidade (PIU) e ghosting (PSG) - fatia 7
+    // ------------------------------------------------------------------
+
+    private static void measureUniformity(Loaded ls, MrResult r, int slice) {
+        ImageProcessor ip = ls.stack.getProcessor(slice);
+        PhantomGeom g = detectPhantom(ls, slice);
+        if (!g.ok) return;
+        double px = ls.px;
+        double cx = g.cxPx, cy = g.cyPx + 2.0 / ls.py;   // leve offset como na macro
+
+        double rLarge = Math.sqrt(20000.0 / Math.PI) / px;   // ROI grande ~200 cm2? (20000 mm2)
+        double rSmall = Math.sqrt(100.0 / Math.PI) / px;     // ROI pequena 100 mm2
+
+        // ROI grande central -> média, SD, SNR.
+        double[] big = ovalStats(ip, cx, cy, rLarge);
+        r.meanLarge = big[0]; r.sdLarge = big[1];
+        r.snr = (r.sdLarge > 0) ? r.meanLarge / r.sdLarge : Double.NaN;
+        r.rois.add(new MrRoi(oval(cx, cy, rLarge), "Uniformidade | ROI grande", slice, "Uniformidade"));
+
+        // Busca das ROIs pequenas de máximo e mínimo (sinal médio local) dentro
+        // da ROI grande: percorre com passo pequeno e mede média local.
+        double rSearch = rLarge - rSmall;
+        double maxV = -Double.MAX_VALUE, minV = Double.MAX_VALUE;
+        double maxX = cx, maxY = cy, minX = cx, minY = cy;
+        int step = Math.max(1, (int) Math.round(rSmall / 2));
+        for (int y = (int) (cy - rSearch); y <= cy + rSearch; y += step) {
+            for (int x = (int) (cx - rSearch); x <= cx + rSearch; x += step) {
+                if (Math.hypot(x - cx, y - cy) > rSearch) continue;
+                double m = ovalStats(ip, x, y, rSmall)[0];
+                if (m > maxV) { maxV = m; maxX = x; maxY = y; }
+                if (m < minV) { minV = m; minX = x; minY = y; }
+            }
+        }
+        r.maxRoiVal = maxV; r.minRoiVal = minV;
+        if (maxV + minV != 0) r.piu = 100.0 * (1.0 - (maxV - minV) / (maxV + minV));
+        r.rois.add(new MrRoi(oval(maxX, maxY, rSmall), "Uniformidade | ROI máx", slice, "Uniformidade"));
+        r.rois.add(new MrRoi(oval(minX, minY, rSmall), "Uniformidade | ROI mín", slice, "Uniformidade"));
+
+        // Ghosting: 4 ROIs retangulares de fundo (fora do phantom), 80x10mm a 105mm.
+        double wbg = 80.0 / px, hbg = 10.0 / ls.py, dist = 105.0 / ls.py;
+        r.bgTop = rectMean(ip, cx - wbg / 2, g.cyPx - dist - hbg / 2, wbg, hbg);
+        r.bgBot = rectMean(ip, cx - wbg / 2, g.cyPx + dist - hbg / 2, wbg, hbg);
+        r.bgLeft = rectMean(ip, g.cxPx - dist - hbg / 2, cy - wbg / 2, hbg, wbg);
+        r.bgRight = rectMean(ip, g.cxPx + dist - hbg / 2, cy - wbg / 2, hbg, wbg);
+        r.rois.add(new MrRoi(new Roi((int)(cx - wbg/2), (int)(g.cyPx - dist - hbg/2), (int)wbg, (int)hbg),
+                "Ghosting | Fundo topo", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(cx - wbg/2), (int)(g.cyPx + dist - hbg/2), (int)wbg, (int)hbg),
+                "Ghosting | Fundo base", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(g.cxPx - dist - hbg/2), (int)(cy - wbg/2), (int)hbg, (int)wbg),
+                "Ghosting | Fundo esquerda", slice, "Ghosting"));
+        r.rois.add(new MrRoi(new Roi((int)(g.cxPx + dist - hbg/2), (int)(cy - wbg/2), (int)hbg, (int)wbg),
+                "Ghosting | Fundo direita", slice, "Ghosting"));
+        if (!Double.isNaN(r.meanLarge) && r.meanLarge != 0) {
+            r.psg = 100.0 * Math.abs(((r.bgLeft + r.bgRight) - (r.bgTop + r.bgBot)) / (2.0 * r.meanLarge));
+        }
+    }
+
+    private static ij.gui.OvalRoi oval(double cx, double cy, double rPx) {
+        return new ij.gui.OvalRoi((int) Math.round(cx - rPx), (int) Math.round(cy - rPx),
+                (int) Math.round(2 * rPx), (int) Math.round(2 * rPx));
+    }
+
+    private static double[] ovalStats(ImageProcessor ip, double cx, double cy, double rPx) {
+        double sum = 0, sumSq = 0; long n = 0;
+        int x0 = (int) (cx - rPx), x1 = (int) (cx + rPx), y0 = (int) (cy - rPx), y1 = (int) (cy + rPx);
+        for (int y = Math.max(0, y0); y <= Math.min(ip.getHeight() - 1, y1); y++) {
+            for (int x = Math.max(0, x0); x <= Math.min(ip.getWidth() - 1, x1); x++) {
+                if (Math.hypot(x - cx, y - cy) > rPx) continue;
+                double v = ip.getf(x, y);
+                sum += v; sumSq += v * v; n++;
+            }
+        }
+        if (n == 0) return new double[]{Double.NaN, Double.NaN};
+        double mean = sum / n;
+        double var = Math.max(0, sumSq / n - mean * mean);
+        return new double[]{mean, Math.sqrt(var)};
+    }
+
+    private static double rectMean(ImageProcessor ip, double rx, double ry, double rw, double rh) {
+        int x0 = Math.max(0, (int) Math.round(rx)), y0 = Math.max(0, (int) Math.round(ry));
+        int x1 = Math.min(ip.getWidth() - 1, (int) Math.round(rx + rw));
+        int y1 = Math.min(ip.getHeight() - 1, (int) Math.round(ry + rh));
+        double s = 0; long n = 0;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) { s += ip.getf(x, y); n++; }
+        return n > 0 ? s / n : Double.NaN;
+    }
+
+    /**
+     * Localiza o slot escuro horizontal (onde ficam as rampas de espessura).
+     * Para cada linha dentro do corpo do phantom, conta pixels abaixo do limiar
+     * de Otsu na largura central; o slot é a banda contígua de linhas com muitos
+     * pixels escuros mais próxima do centro vertical do phantom. Retorna
+     * {xa, xb, yTop, yBot} ou null.
+     */
+    private static int[] findDarkSlot(ImageProcessor ip, PhantomGeom g) {
+        int thr = otsuThreshold(ip);
+        int xa = (int) Math.round(g.bxPx + 0.10 * g.wPx);
+        int xb = (int) Math.round(g.bxPx + 0.90 * g.wPx);
+        int ya = (int) Math.round(g.byPx + 0.20 * g.hPx);
+        int yb = (int) Math.round(g.byPx + 0.80 * g.hPx);
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        ya = Math.max(0, ya); yb = Math.min(ip.getHeight() - 1, yb);
+        int width = xb - xa + 1;
+
+        boolean[] darkRow = new boolean[yb - ya + 1];
+        for (int y = ya; y <= yb; y++) {
+            int dark = 0;
+            for (int x = xa; x <= xb; x++) if (ip.getf(x, y) < thr) dark++;
+            darkRow[y - ya] = dark > 0.5 * width;   // maioria da linha escura
+        }
+        // Banda contígua de linhas escuras mais próxima do centro vertical.
+        int cyRel = (int) Math.round(g.cyPx - ya);
+        int best0 = -1, best1 = -1, bestDist = Integer.MAX_VALUE;
+        int i = 0;
+        while (i < darkRow.length) {
+            if (!darkRow[i]) { i++; continue; }
+            int j = i;
+            while (j + 1 < darkRow.length && darkRow[j + 1]) j++;
+            int mid = (i + j) / 2;
+            int dist = Math.abs(mid - cyRel);
+            if ((j - i) >= 2 && dist < bestDist) { bestDist = dist; best0 = i; best1 = j; }
+            i = j + 1;
+        }
+        if (best0 < 0) return null;
+        return new int[]{xa, xb, ya + best0, ya + best1};
+    }
+
+    /**
+     * FWHM (em amostras) de um perfil de baixo contraste: meia-altura definida
+     * como floor + (max - floor)/2, onde floor é a mediana dos 20% menores
+     * valores (piso do slot). Retorna NaN se não bracketar.
+     */
+    private static double fwhmAboveFloor(double[] prof) {
+        if (prof == null || prof.length < 4) return Double.NaN;
+        double[] sorted = prof.clone();
+        java.util.Arrays.sort(sorted);
+        int k = Math.max(1, sorted.length / 5);
+        double floor = 0; for (int i = 0; i < k; i++) floor += sorted[i];
+        floor /= k;
+        double max = sorted[sorted.length - 1];
+        if (max - floor < 1e-6) return Double.NaN;
+        double half = floor + (max - floor) / 2.0;
+        return fwhmSubpixel(prof, half);
+    }
+
+    /**
+     * Perfil horizontal igual ao getProfile() de um retângulo no ImageJ: para
+     * cada coluna x em [xa,xb], a média das linhas y em [yTop, yTop+height).
+     */
+    private static double[] bandColumnProfile(ImageProcessor ip, int xa, int xb, int yTop, int height) {
+        xa = Math.max(0, xa); xb = Math.min(ip.getWidth() - 1, xb);
+        yTop = Math.max(0, yTop);
+        int yBot = Math.min(ip.getHeight() - 1, yTop + height - 1);
+        int len = xb - xa + 1;
+        double[] prof = new double[len];
+        for (int i = 0; i < len; i++) {
+            double s = 0; int c = 0;
+            for (int y = yTop; y <= yBot; y++) { s += ip.getf(xa + i, y); c++; }
             prof[i] = c > 0 ? s / c : 0;
         }
         return prof;
-    }
-
-    /** Encontra dois picos de linha separados por pelo menos minSep amostras. */
-    private static int[] twoSeparatedPeaks(double[] v, int minSep) {
-        int p1 = 0; double m1 = -1;
-        for (int i = 0; i < v.length; i++) if (v[i] > m1) { m1 = v[i]; p1 = i; }
-        int p2 = -1; double m2 = -1;
-        for (int i = 0; i < v.length; i++) {
-            if (Math.abs(i - p1) < minSep) continue;
-            if (v[i] > m2) { m2 = v[i]; p2 = i; }
-        }
-        if (p2 < 0) p2 = p1;
-        int sup = Math.min(p1, p2), inf = Math.max(p1, p2);
-        return new int[]{sup, inf};
     }
 
     private static double maxOf(double[] v) {
